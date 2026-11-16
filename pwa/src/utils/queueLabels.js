@@ -39,7 +39,7 @@ const OP_LABEL = {
   abandon:       'Abandon visit',
 };
 
-function readingLabel(type) {
+export function readingLabel(type) {
   const maint = parseMaintType(type);
   return READING_META[type]?.label
     || (maint ? `Sensor #${maint.sensorId} — ${maintFieldLabel(maint.key)}` : (type?.replace(/_/g, ' ') || '—'));

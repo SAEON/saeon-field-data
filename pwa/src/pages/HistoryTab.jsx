@@ -323,7 +323,8 @@ function AddFileSheet({ visit, onClose }) {
         await uploadFile(visit.id, f.raw);
         setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'pending' } : x));
       } catch {
-        setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'error' } : x));
+        // Never reached the server (offline, or refused): the file has to be added again
+        setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'error', uploadFailed: true } : x));
       }
     }
   }
@@ -367,7 +368,8 @@ function AddFileSheet({ visit, onClose }) {
               {f.parseState === 'uploading' ? 'Uploading…'
                : f.parseState === 'pending' ? 'Processing…'
                : f.parseState === 'parsed'  ? '✓ Done'
-               : '⚠ Failed'}
+               : f.uploadFailed             ? '⚠ Upload failed. Add it again'
+               : '⚠ Parse failed'}
             </span>
           </div>
         ))}

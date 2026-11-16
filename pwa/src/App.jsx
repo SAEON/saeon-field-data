@@ -334,6 +334,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
   const [showSubmit,   setShowSubmit]   = useState(false);
   const [submitting,   setSubmitting]   = useState(false);
   const [readingsDone,      setReadingsDone]      = useState(false);
+  const [missingReadings,   setMissingReadings]   = useState([]);   // names of required readings not yet saved
+  const [readingsScrollTop, setReadingsScrollTop] = useState(0);    // bumped to scroll the Readings step to its top
   const [loggerUnavailable, setLoggerUnavailable] = useState(false);
   const [detailsAllDone, setDetailsAllDone] = useState(false);
   const [pendingSubmit,   setPendingSubmit]   = useState(false);   // submit queued, waiting for connectivity
@@ -828,6 +830,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
                     onPurposesChange={setPurposes}
                     onScopeChange={scope => setDraftVisit(prev => (prev ? { ...prev, sensorScope: typeof scope === 'function' ? scope(prev.sensorScope ?? null) : scope } : prev))}
                     onReadingsSaved={() => setReadingsDone(true)}
+                    onMissingChange={setMissingReadings}
+                    scrollTopSignal={readingsScrollTop}
                     onLoggerUnavailable={v => setLoggerUnavailable(v)}
                   />
                 )}
@@ -847,13 +851,23 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
 
               {/* Submit bar */}
               <div className="px-4 pb-3 pt-2 shrink-0 bg-surface border-t border-surface-dark">
+                {detailsDone && !readingsDone && missingReadings.length > 0 && (
+                  <div className="text-[12px] text-text-med text-center mb-1.5">
+                    Still needed: {missingReadings.slice(0, 3).join(', ')}{missingReadings.length > 3 ? ` and ${missingReadings.length - 3} more` : ''}
+                  </div>
+                )}
                 <button
                   disabled={pendingSubmit}
                   style={pendingSubmit ? { opacity: 0.6 } : undefined}
                   onClick={() => {
                     if (canSubmit) { setShowSubmit(true); return; }
                     if (!detailsDone)  { setVisitSection('details');  return; }
-                    if (!readingsDone) { setVisitSection('readings'); return; }
+                    if (!readingsDone) {
+                      // Already on Readings: bring the technician back to the top of it
+                      if (visitSection === 'readings') setReadingsScrollTop(n => n + 1);
+                      else setVisitSection('readings');
+                      return;
+                    }
                     setVisitSection('files');
                   }}
                   className="cta-btn"

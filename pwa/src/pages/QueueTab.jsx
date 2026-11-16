@@ -5,7 +5,9 @@ import { getVisit, reparseFile } from '../services/api.js';
 import { useOfflineQueue } from '../hooks/useOfflineQueue.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { opLabel, opDetail } from '../utils/queueLabels.js';
-import { discardOp } from '../services/outbox.js';
+import { discardOp, flushOutbox } from '../services/outbox.js';
+import { retryUpload } from '../services/uploadQueue.js';
+import { uploadFailed, failureLabel, failureHint, retryTitle } from '../utils/fileFailure.js';
 
 // ── Lookup tables ─────────────────────────────────────────────────────────────
 
@@ -18,7 +20,7 @@ const FAMILY_CONFIG = {
 const FILE_STATE = {
   uploading: { label: 'Uploading',         color: '#3B7DD8', groupLabel: 'Uploading now' },
   pending:   { label: 'Processing',        color: '#E65100', groupLabel: 'Processing'    },
-  error:     { label: 'Parse failed',      color: '#B71C1C', groupLabel: 'Failed'        },
+  error:     { label: 'Failed',            color: '#B71C1C', groupLabel: 'Failed'        },
   queued:    { label: 'Waiting — offline', color: '#E65100', groupLabel: 'Waiting'       },
   parsed:    { label: 'Parsed',            color: '#2E7D32', groupLabel: 'Complete'      },
 };
@@ -41,8 +43,10 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
   const pollTimer = useRef(null);
   const { items: queuedReadings, failedCount, retryItem } = useOfflineQueue(visitId);
   const auth = useAuth();
-  // Reparse is privileged: only leads/managers can retry a failed parse server-side.
+  // Reading a file again (reparse) is for leads and managers. Sending a file that never reached the server
+  // is the person's own upload, so anyone can retry that.
   const canReparse = auth?.hasRole?.('technician_lead') ?? false;
+  const canRetry   = f => uploadFailed(f) || canReparse;
 
   const pendingReadings = queuedReadings.filter(r => r.status !== 'synced');
 
@@ -80,7 +84,17 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
 
   async function retryFile(localId) {
     const f = files.find(f => f.localId === localId);
-    if (!f?.dbId) return;
+    if (!f) return;
+    if (!f.dbId) {
+      // Never reached the server: send the copy stored on the device again
+      const ok = await retryUpload(visitId, localId);
+      patchFile(localId, ok
+        ? { parseState: 'queued', parseError: null }
+        : { parseState: 'error', parseError: 'This file is no longer stored on the device. Please add it again.' });
+      if (ok) flushOutbox({ force: true });
+      return;
+    }
+    if (!canReparse) return;
     patchFile(localId, { parseState: 'pending' });
     try {
       await reparseFile(f.dbId);
@@ -167,9 +181,9 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                     style={{ color: stateStyle.color, background: `${stateStyle.color}18` }}
                   >{groupFiles.length}</span>
                 </div>
-                {state === 'error' && canReparse && (
+                {state === 'error' && groupFiles.some(canRetry) && (
                   <button
-                    onClick={() => groupFiles.forEach(f => retryFile(f.localId))}
+                    onClick={() => groupFiles.filter(canRetry).forEach(f => retryFile(f.localId))}
                     className="text-[11px] font-medium text-blue bg-transparent border-none"
                   >Retry all →</button>
                 )}
@@ -212,7 +226,9 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                           )}
                           {state === 'error' && (
                             <div className="text-[10px] text-error mt-1">
-                              {canReparse ? 'Parser failed — tap ↺ to retry' : 'Parser failed — contact your team lead to retry'}
+                              <span className="font-medium">{failureLabel(file)}.</span>{' '}
+                              {file.parseError
+                                || (canRetry(file) ? failureHint(file) : 'Contact your team lead to read it again.')}
                             </div>
                           )}
                           {state === 'parsed' && file.hasUnmappedColumns && (
@@ -226,8 +242,9 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {state === 'error' && canReparse && (
+                          {state === 'error' && canRetry(file) && (
                             <button
+                              title={retryTitle(file)}
                               onClick={e => { e.stopPropagation(); retryFile(file.localId); }}
                               className="w-7 h-7 rounded-lg flex items-center justify-center text-[13px] font-bold"
                               style={{ background: '#EBF2FB', border: '1px solid #BFDBFE', color: '#1565C0' }}

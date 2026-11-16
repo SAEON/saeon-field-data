@@ -8,7 +8,8 @@ import { sensorIdentity, hasIdentifier } from '../utils/sensorIdentity.js';
 import { cacheSet } from '../services/refCache.js';
 import CopyLastPill from '../components/CopyLastPill.jsx';
 import { lastSensorAnswers, latestInstrument, rememberTransferStandard, lastTransferStandard } from '../utils/prefill.js';
-import { isRoutine, purposesFromReadings, readingsComplete, scopedSensors, scopeIsEmpty, addToScope, addAllToScope, removeFromScope, replaceInScope } from '../utils/visitPurpose.js';
+import { readingLabel } from '../utils/queueLabels.js';
+import { isRoutine, purposesFromReadings, readingsComplete, missingReadings, scopedSensors, scopeIsEmpty, addToScope, addAllToScope, removeFromScope, replaceInScope } from '../utils/visitPurpose.js';
 import { CHOICES, evaluateCheck, buildCheckBody, outcomeText, offsetText } from '../utils/calibration.js';
 
 const REQUIRED_TYPES = {
@@ -2577,7 +2578,8 @@ function MetSensorMaintenanceSection({ stationId, saved, onSave, onDelete, onCom
 
 // ── Main export ───────────────────────────────────────────────────────────────
 
-export default function ManualReadings({ visitId, stationId, dataFamily, isBarologger, onReadingsSaved, onLoggerUnavailable, sensorScope = null, onScopeChange, onPurposesChange }) {
+export default function ManualReadings({ visitId, stationId, dataFamily, isBarologger, onReadingsSaved, onLoggerUnavailable, sensorScope = null, onScopeChange, onPurposesChange, onMissingChange, scrollTopSignal = 0 }) {
+  const scrollRef = useRef(null);
   const [saved,               setSaved]               = useState([]);
   const [loaded,              setLoaded]              = useState(false);
   const [metActs,                setMetActs]                = useState(() => new Set());
@@ -2658,6 +2660,22 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
     setSaved(prev => [...prev.filter(r => r.reading_type !== result.reading_type), result]);
   }), [visitId]);
 
+  // The bar under the visit asks for the readings still missing; tapping it brings the technician back here
+  useEffect(() => {
+    if (scrollTopSignal > 0) scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [scrollTopSignal]);
+
+  // Tell the visit which required readings are still missing, by name, so it can say what to complete
+  useEffect(() => {
+    if (!loaded || !onMissingChange) return;
+    const familyKey = dataFamily === 'groundwater' ? (isBarologger ? 'groundwater_baro' : 'groundwater_level') : dataFamily;
+    const required = REQUIRED_TYPES[familyKey] || [];
+    if (required.length === 0) { onMissingChange([]); return; }
+    const missing = missingReadings({ saved, required, routine: isRoutine(purposesFromReadings(saved)) })
+      .map(t => (t === 'activity' ? 'What was done' : readingLabel(t)));
+    onMissingChange(missing);
+  }, [loaded, saved, dataFamily, isBarologger, onMissingChange]);
+
   // Tell the visit what it is for, so the other steps ask only for what that purpose needs
   const purposesKey = JSON.stringify(purposesFromReadings(saved));
   useEffect(() => { onPurposesChange?.(JSON.parse(purposesKey)); }, [purposesKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2708,7 +2726,7 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
 
   return (
     <div className="flex flex-col flex-1" data-family={dataFamily}>
-      <div className="flex-1 overflow-y-auto px-4 pt-3 pb-6">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 pt-3 pb-6">
 
         {failedCount > 0 && (
           <div

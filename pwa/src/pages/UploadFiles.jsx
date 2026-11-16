@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { reparseFile, deleteFile, getVisit, getStationCoverage, isTransientError } from '../services/api.js';
 import { queueUpload, cancelUpload, retryUpload } from '../services/uploadQueue.js';
+import { failureLabel, failureHint, retryTitle } from '../utils/fileFailure.js';
 import { enqueueOp, flushOutbox } from '../services/outbox.js';
 
 const FORMAT_MAP = {
@@ -658,7 +659,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                         {isErr && (
                           <button
                             onClick={() => retryFile(file.localId)}
-                            title="Re-run parser on stored file (no re-upload)"
+                            title={retryTitle(file)}
                             className="file-action-btn file-action-btn--retry"
                           >
                             ↺
@@ -701,7 +702,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                         </span>
                         <span>
                           {isParsed    ? 'Parsed'
-                          : isErr      ? 'Parse failed'
+                          : isErr      ? failureLabel(file)
                           : isRetrying ? 'Retrying…'
                           : isPending  ? 'Processing…'
                           : isQueued   ? (offline ? 'Offline — file queued, uploads automatically when back online' : 'Queued — uploads automatically')
@@ -722,7 +723,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
 
                       {isErr && (
                         <div className="text-[10px] text-error text-right" style={{ maxWidth: '60%' }}>
-                          {file.parseError || 'Parser failed — tap ↺ to retry'}
+                          {file.parseError || failureHint(file)}
                         </div>
                       )}
                     </div>

@@ -31,6 +31,20 @@ export function readingsComplete({ saved, required, routine }) {
   return required.every(t => types.has(t));
 }
 
+// The readings still missing, as reading types. A routine visit needs the family's full list; any other
+// purpose needs the site condition and at least one activity ('activity' stands for "what was done").
+export function missingReadings({ saved, required, routine }) {
+  const types = new Set(saved.map(r => r.reading_type));
+  if (!routine) {
+    const out = [];
+    if (!ACTIVITY_TYPES.some(t => types.has(t))) out.push('activity');
+    if (!types.has('overall_site_condition')) out.push('overall_site_condition');
+    return out;
+  }
+  return required.filter(t => !types.has(t)).map(t => (ACTIVITY_TYPES.includes(t) ? 'activity' : t))
+    .filter((t, i, a) => a.indexOf(t) === i);
+}
+
 // Site notes (access / equipment prompts, rainfall question) and the logger file belong to a routine visit
 export const detailsRequired = routine => routine;
 export const filesRequired   = routine => routine;
