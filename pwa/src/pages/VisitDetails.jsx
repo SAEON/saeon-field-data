@@ -206,10 +206,10 @@ export default function VisitDetails({ visitId, station, formState, setFormState
 
       {/* Auto-save status */}
       <div className="px-4 pt-2 shrink-0 flex items-center justify-between">
-        <span className="text-[10px] font-semibold text-text-light">
+        <span className="text-[10px] font-medium text-text-light">
           {station?.last_visited_at !== undefined && `Last station visit: ${fmtCoverageDate(station.last_visited_at)}`}
         </span>
-        <span className={`text-[10px] font-semibold ${
+        <span className={`text-[10px] font-medium ${
           saveState === 'saved'  ? 'text-success' :
           saveState === 'queued' ? 'text-warning' :
           saveState === 'error'  ? 'text-error'   :
@@ -228,10 +228,10 @@ export default function VisitDetails({ visitId, station, formState, setFormState
         {/* ── Date & Time card ───────────────────────────────────── */}
         <div className="form-card">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-[13px] font-semibold text-text-dark">Date &amp; time of visit</span>
+            <span className="text-[13px] font-medium text-text-dark">Date &amp; time of visit</span>
             <button
               onClick={() => dateInputRef.current?.showPicker?.() ?? dateInputRef.current?.focus()}
-              className={`font-semibold rounded-full border-[1.5px] ${
+              className={`font-medium rounded-full border-[1.5px] ${
                 !isToday
                   ? 'text-blue-dark bg-blue-light border-blue'
                   : 'text-text-light bg-white border-border'
@@ -244,7 +244,7 @@ export default function VisitDetails({ visitId, station, formState, setFormState
 
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-3">
-              <label className="text-[12px] font-semibold text-text-dark">Date</label>
+              <label className="text-[12px] font-medium text-text-dark">Date</label>
               <input
                 ref={dateInputRef}
                 type="date"
@@ -256,7 +256,7 @@ export default function VisitDetails({ visitId, station, formState, setFormState
               />
             </div>
             <div className="flex items-center justify-between gap-3">
-              <label className="text-[12px] font-semibold text-text-dark">Time</label>
+              <label className="text-[12px] font-medium text-text-dark">Time</label>
               <input
                 type="time"
                 value={visitTime}
@@ -277,12 +277,12 @@ export default function VisitDetails({ visitId, station, formState, setFormState
         {/* ── Site notes card ────────────────────────────────────── */}
         <div className={`form-card ${notesRequired && !allPromptsDone ? 'form-card--alert' : ''}`} style={{ marginBottom: station?.data_family === 'rainfall' ? 12 : 24 }}>
           <div className="flex items-center justify-between mb-1">
-            <span className="text-[13px] font-semibold text-text-dark">Site notes</span>
+            <span className="text-[13px] font-medium text-text-dark">Site notes</span>
             {!allPromptsDone
               ? (notesRequired
-                  ? <span className="text-[10px] font-semibold text-warning bg-warning-light px-2 py-0.5 rounded-full">Required</span>
-                  : <span className="text-[10px] font-semibold text-text-light bg-surface-dark px-2 py-0.5 rounded-full">Optional</span>)
-              : <span className="text-[10px] font-semibold text-success bg-success-light px-2 py-0.5 rounded-full">✓ Done</span>
+                  ? <span className="text-[10px] font-medium text-warning bg-warning-light px-2 py-0.5 rounded-full">Required</span>
+                  : <span className="text-[10px] font-medium text-text-light bg-surface-dark px-2 py-0.5 rounded-full">Optional</span>)
+              : <span className="text-[10px] font-medium text-success bg-success-light px-2 py-0.5 rounded-full">✓ Done</span>
             }
           </div>
           <div className="text-[11px] text-text-light mb-3 leading-relaxed">
@@ -302,12 +302,12 @@ export default function VisitDetails({ visitId, station, formState, setFormState
 
           {PROMPTS.map((section, si) => (
             <div key={section.id} className={si < PROMPTS.length - 1 ? 'mb-3.5' : ''}>
-              <div className="text-[11px] font-semibold mb-1.5 flex items-center gap-1.5">
+              <div className="text-[11px] font-medium mb-1.5 flex items-center gap-1.5">
                 <span className={selections[section.id].length > 0 ? 'text-text-dark' : 'text-text-light'}>
                   {section.label}
                 </span>
                 {selections[section.id].length > 0 && (
-                  <span className="text-[10px] font-semibold text-blue bg-blue-light px-1.5 py-0.5 rounded-full">
+                  <span className="text-[10px] font-medium text-blue bg-blue-light px-1.5 py-0.5 rounded-full">
                     {selections[section.id].length}
                   </span>
                 )}
@@ -345,7 +345,7 @@ export default function VisitDetails({ visitId, station, formState, setFormState
 
           {/* Free text */}
           <div className="mt-3.5">
-            <div className="text-[11px] font-semibold text-text-light mb-1.5 flex justify-between">
+            <div className="text-[11px] font-medium text-text-light mb-1.5 flex justify-between">
               <span>Anything else?</span>
               <span className="font-normal text-border">Optional</span>
             </div>
@@ -361,7 +361,7 @@ export default function VisitDetails({ visitId, station, formState, setFormState
           {/* Note preview */}
           {allPromptsDone && (
             <div className="mt-3 bg-surface border border-surface-dark rounded-xl px-3 py-2.5">
-              <div className="text-[10px] text-text-light font-semibold uppercase tracking-wide mb-1">
+              <div className="text-[10px] text-text-light font-medium mb-1">
                 Note preview
               </div>
               <div className="text-[12px] text-text-med leading-relaxed">
@@ -381,16 +381,16 @@ export default function VisitDetails({ visitId, station, formState, setFormState
             style={{ marginBottom: 24 }}
           >
             <div className="flex items-center justify-between mb-3">
-              <span className="text-[13px] font-semibold text-text-dark">Rainfall conditions</span>
+              <span className="text-[13px] font-medium text-text-dark">Rainfall conditions</span>
               {!isRainfallReady
                 ? (notesRequired
-                    ? <span className="text-[10px] font-semibold text-warning bg-warning-light px-2 py-0.5 rounded-full">Required</span>
-                    : <span className="text-[10px] font-semibold text-text-light bg-surface-dark px-2 py-0.5 rounded-full">Optional</span>)
-                : <span className="text-[10px] font-semibold text-success bg-success-light px-2 py-0.5 rounded-full">✓ Done</span>
+                    ? <span className="text-[10px] font-medium text-warning bg-warning-light px-2 py-0.5 rounded-full">Required</span>
+                    : <span className="text-[10px] font-medium text-text-light bg-surface-dark px-2 py-0.5 rounded-full">Optional</span>)
+                : <span className="text-[10px] font-medium text-success bg-success-light px-2 py-0.5 rounded-full">✓ Done</span>
               }
             </div>
 
-            <div className="text-[11px] font-semibold text-text-dark mb-1.5">Was it raining?</div>
+            <div className="text-[11px] font-medium text-text-dark mb-1.5">Was it raining?</div>
             <div className="flex flex-wrap gap-1.5 mb-3">
               {['true', 'false'].map(val => (
                 <button
@@ -416,7 +416,7 @@ export default function VisitDetails({ visitId, station, formState, setFormState
                     background: rainConfirmed ? '#1565C0' : 'var(--color-surface)',
                   }}
                 >
-                  {rainConfirmed && <span className="text-white text-[11px] font-bold leading-none">✓</span>}
+                  {rainConfirmed && <span className="text-white text-[11px] font-medium leading-none">✓</span>}
                 </div>
                 <span className="text-[12px] text-text-med leading-snug">
                   I confirm no rainfall occurred during this period

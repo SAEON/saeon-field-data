@@ -69,7 +69,7 @@ export default function LoginPage({ sessionExpired = false }) {
           <div style={{ marginBottom: 24 }}>
             <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="SAEON FDS" style={{ width: 44, height: 44, objectFit: 'contain', display: 'block' }} />
           </div>
-          <div style={{ color: 'white', fontSize: 22, fontWeight: 800, lineHeight: 1.2, marginBottom: 8 }}>
+          <div style={{ color: 'white', fontSize: 22, fontWeight: 700, lineHeight: 1.2, marginBottom: 8 }}>
             Field Data System
           </div>
           <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 13, lineHeight: 1.6 }}>
@@ -98,7 +98,7 @@ export default function LoginPage({ sessionExpired = false }) {
           <div style={{ marginBottom: 14 }}>
             <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="SAEON FDS" style={{ width: 48, height: 48, objectFit: 'contain', display: 'block' }} />
           </div>
-          <div style={{ fontSize: 19, fontWeight: 800, color: '#0D1B2E' }}>
+          <div style={{ fontSize: 19, fontWeight: 700, color: '#0D1B2E' }}>
             Field Data System
           </div>
           <div style={{ fontSize: 12, color: '#8A9BB0', marginTop: 4 }}>
@@ -143,7 +143,7 @@ export default function LoginPage({ sessionExpired = false }) {
 
           <form onSubmit={handleSubmit}>
             <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4A5568', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#4A5568', marginBottom: 6 }}>
                 Email address
               </label>
               <input
@@ -162,7 +162,7 @@ export default function LoginPage({ sessionExpired = false }) {
             </div>
 
             <div style={{ marginBottom: 22 }}>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4A5568', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#4A5568', marginBottom: 6 }}>
                 Password
               </label>
               <input
@@ -201,8 +201,7 @@ export default function LoginPage({ sessionExpired = false }) {
                 fontSize: 14, fontWeight: 700,
                 cursor: loading ? 'not-allowed' : 'pointer',
                 letterSpacing: '0.02em',
-                transition: 'background 0.15s',
-              }}
+                transition: 'background 0.15s' }}
             >
               {loading ? 'Signing in…' : noSignal ? 'Try again' : 'Sign in'}
             </button>

@@ -159,7 +159,7 @@ function FilePreviewCard({ raw, preview }) {
   if (!preview) {
     return (
       <div className="rounded-xl p-3" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-        <div className="text-[12px] font-semibold text-text-dark truncate mb-1">{raw.name}</div>
+        <div className="text-[12px] font-medium text-text-dark truncate mb-1">{raw.name}</div>
         <div className="text-[11px] text-text-light">Preview not available — file will still upload normally.</div>
       </div>
     );
@@ -172,29 +172,29 @@ function FilePreviewCard({ raw, preview }) {
     <div className="rounded-xl overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
       {/* Summary strip */}
       <div className="px-3 py-2.5" style={{ background: 'var(--color-surface)' }}>
-        <div className="text-[12px] font-semibold text-text-dark truncate mb-2">{raw.name}</div>
+        <div className="text-[12px] font-medium text-text-dark truncate mb-2">{raw.name}</div>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {preview.serial && (
-            <span className="text-[11px] text-text-light">Serial <span className="font-semibold text-text-dark">{preview.serial}</span></span>
+            <span className="text-[11px] text-text-light">Serial <span className="font-medium text-text-dark">{preview.serial}</span></span>
           )}
           {preview.firstTs && preview.lastTs && (
             <span className="text-[11px] text-text-light">
-              Period <span className="font-semibold text-text-dark">{preview.firstTs} – {preview.lastTs}</span>
+              Period <span className="font-medium text-text-dark">{preview.firstTs} – {preview.lastTs}</span>
             </span>
           )}
           {preview.tipCount > 0 && (
             <span className="text-[11px] text-text-light">
-              Tips <span className="font-semibold text-text-dark">{preview.tipCount.toLocaleString()} · {preview.totalMm.toFixed(1)} mm</span>
+              Tips <span className="font-medium text-text-dark">{preview.tipCount.toLocaleString()} · {preview.totalMm.toFixed(1)} mm</span>
             </span>
           )}
           {preview.tempMin != null && (
             <span className="text-[11px] text-text-light">
-              Temp <span className="font-semibold text-text-dark">{preview.tempMin}–{preview.tempMax}°C</span>
+              Temp <span className="font-medium text-text-dark">{preview.tempMin}–{preview.tempMax}°C</span>
             </span>
           )}
           {preview.lastBatt != null && (
             <span className="text-[11px] text-text-light">
-              Batt <span className="font-semibold text-text-dark">{preview.lastBatt} V</span>
+              Batt <span className="font-medium text-text-dark">{preview.lastBatt} V</span>
             </span>
           )}
         </div>
@@ -205,9 +205,9 @@ function FilePreviewCard({ raw, preview }) {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10, fontFamily: 'monospace' }}>
           <thead>
             <tr style={{ background: 'var(--color-surface-dark)' }}>
-              <th style={{ padding: '4px 6px', textAlign: 'right', color: 'var(--color-text-light)', fontWeight: 600, whiteSpace: 'nowrap', borderBottom: '1px solid var(--color-border)' }}>#</th>
+              <th style={{ padding: '4px 6px', textAlign: 'right', color: 'var(--color-text-light)', fontWeight: 500, whiteSpace: 'nowrap', borderBottom: '1px solid var(--color-border)' }}>#</th>
               {preview.tableHeaders.map((h, i) => (
-                <th key={i} style={{ padding: '4px 8px', textAlign: 'left', color: 'var(--color-text-light)', fontWeight: 600, whiteSpace: 'nowrap', borderBottom: '1px solid var(--color-border)' }}>{h}</th>
+                <th key={i} style={{ padding: '4px 8px', textAlign: 'left', color: 'var(--color-text-light)', fontWeight: 500, whiteSpace: 'nowrap', borderBottom: '1px solid var(--color-border)' }}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -235,7 +235,7 @@ function FilePreviewCard({ raw, preview }) {
           <button
             onClick={() => setPage(p => Math.max(0, p - 1))}
             disabled={page === 0}
-            className="text-[10px] font-semibold px-2 py-1 rounded"
+            className="text-[10px] font-medium px-2 py-1 rounded"
             style={{ color: page === 0 ? 'var(--color-text-light)' : 'var(--color-blue)', background: 'none', border: 'none', cursor: page === 0 ? 'default' : 'pointer' }}
           >
             ← Prev
@@ -246,7 +246,7 @@ function FilePreviewCard({ raw, preview }) {
           <button
             onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
             disabled={page === totalPages - 1}
-            className="text-[10px] font-semibold px-2 py-1 rounded"
+            className="text-[10px] font-medium px-2 py-1 rounded"
             style={{ color: page === totalPages - 1 ? 'var(--color-text-light)' : 'var(--color-blue)', background: 'none', border: 'none', cursor: page === totalPages - 1 ? 'default' : 'pointer' }}
           >
             Next →
@@ -493,7 +493,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
             style={{ background: '#EBF2FB', border: '1px solid #3B7DD833' }}
           >
             <div>
-              <div className="text-[12px] font-semibold text-navy">Last data ends {fmtDate(coverageEnd)}</div>
+              <div className="text-[12px] font-medium text-navy">Last data ends {fmtDate(coverageEnd)}</div>
               <div className="text-[11px] text-text-med mt-0.5">
                 Ensure your logger download starts from this date to avoid gaps.
               </div>
@@ -513,7 +513,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
             <div className="text-[12px] leading-relaxed" style={{ color: '#795548' }}>
               The logger or instrument was recorded as newly deployed, missing, stopped, or decommissioned. No download was expected — this visit can be submitted without a file.
             </div>
-            <div className="text-[11px] font-semibold mt-1" style={{ color: '#9E9E9E' }}>
+            <div className="text-[11px] font-medium mt-1" style={{ color: '#9E9E9E' }}>
               If you did manage to download data, you can still add a file below.
             </div>
             <div
@@ -546,7 +546,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
             className="drop-zone"
           >
             <div className="text-[36px] mb-2.5">▢</div>
-            <div className="text-[14px] font-semibold text-text-dark mb-1">
+            <div className="text-[14px] font-medium text-text-dark mb-1">
               {dragging ? 'Drop files here' : 'Tap to select logger files'}
             </div>
             <div className="text-[12px] text-text-light mb-3 leading-relaxed">
@@ -580,7 +580,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
             style={{ background: '#FFF3E0', border: '1px solid #E6510033' }}
           >
             <div>
-              <div className="text-[12px] font-semibold" style={{ color: '#E65100' }}>
+              <div className="text-[12px] font-medium" style={{ color: '#E65100' }}>
                 {rejectedFiles.length === 1
                   ? `"${rejectedFiles[0]}" is not an accepted format`
                   : `${rejectedFiles.length} files are not an accepted format`}
@@ -603,13 +603,13 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
         {hasFiles && (
           <div className="mb-4">
             <div className="flex justify-between items-center mb-2">
-              <span className="text-[12px] font-semibold text-text-med">
+              <span className="text-[12px] font-medium text-text-med">
                 {files.length} file{files.length !== 1 ? 's' : ''} selected
               </span>
               {hasErrors && (
                 <button
                   onClick={retryAllFailed}
-                  className="text-[11px] font-semibold text-blue bg-transparent border-none"
+                  className="text-[11px] font-medium text-blue bg-transparent border-none"
                 >
                   Retry all failed →
                 </button>
@@ -644,7 +644,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                       <div className="format-icon">{fmt.icon}</div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="text-[13px] font-semibold text-text-dark truncate">
+                        <div className="text-[13px] font-medium text-text-dark truncate">
                           {file.name}
                         </div>
                         <div className="flex items-center gap-1.5 mt-0.5">
@@ -688,7 +688,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                       className="mt-2.5 pt-2 flex items-center justify-between"
                       style={{ borderTop: '1px solid var(--color-surface)' }}
                     >
-                      <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${
+                      <div className={`flex items-center gap-1.5 text-[11px] font-medium ${
                         isParsed    ? 'text-success' :
                         isErr       ? 'text-error'   :
                         isRetrying  ? 'text-blue'    :
@@ -713,7 +713,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                         <div className="text-[10px] text-text-light text-right">
                           {file.dateRange}
                           {file.records != null && (
-                            <span className="ml-1.5 text-success font-semibold">
+                            <span className="ml-1.5 text-success font-medium">
                               {Number(file.records).toLocaleString()} records
                             </span>
                           )}
@@ -729,7 +729,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
 
                     {isParsed && file.hasGap && (
                       <div
-                        className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+                        className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
                         style={{ background: '#FFF3E0', color: '#E65100', border: '1px solid #E6510033' }}
                       >
                         Gap detected — {file.gapDays ?? '?'} day{file.gapDays !== 1 ? 's' : ''} of missing data before this file
@@ -738,7 +738,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
 
                     {isParsed && file.hasOverlap && (
                       <div
-                        className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+                        className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
                         style={{ background: '#E3F2FD', color: '#1565C0', border: '1px solid #1565C033' }}
                       >
                         Overlap — {file.overlapDays ?? '?'} day{file.overlapDays !== 1 ? 's' : ''} of duplicate data replaced
@@ -749,14 +749,14 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                       onGoToColumns ? (
                         <button
                           onClick={onGoToColumns}
-                          className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-left cursor-pointer w-full"
+                          className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-left cursor-pointer w-full"
                           style={{ background: '#FFF8E1', color: '#F57F17', border: '1px solid #F57F1733' }}
                         >
                           Unknown column names detected — click here to map
                         </button>
                       ) : (
                         <div
-                          className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+                          className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
                           style={{ background: '#FFF8E1', color: '#F57F17', border: '1px solid #F57F1733' }}
                         >
                           Unknown column names detected — your Data Manager needs to map them
@@ -802,13 +802,13 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
             <div className="px-4 py-3 flex gap-2.5" style={{ borderTop: '1px solid var(--color-border)', flexShrink: 0 }}>
               <button
                 onClick={() => setPendingPreviews(null)}
-                className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold"
+                className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium"
               >
                 Cancel
               </button>
               <button
                 onClick={confirmPreviews}
-                className="flex-1 h-12 border-none rounded-xl text-white text-sm font-semibold"
+                className="flex-1 h-12 border-none rounded-xl text-white text-sm font-medium"
                 style={{ background: 'var(--color-blue)' }}
               >
                 Upload
@@ -825,7 +825,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
             <div className="text-[15px] font-bold text-text-dark mb-1.5">
               Delete this file?
             </div>
-            <div className="text-[13px] font-semibold text-text-med truncate mb-1">
+            <div className="text-[13px] font-medium text-text-med truncate mb-1">
               {pendingDeleteFile.name}
             </div>
             <div className="text-[12px] text-text-light mb-5 leading-relaxed">
@@ -835,14 +835,14 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
               <button
                 onClick={() => setPendingDelete(null)}
                 disabled={deleting}
-                className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold"
+                className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium"
               >
                 Keep file
               </button>
               <button
                 onClick={confirmDelete}
                 disabled={deleting}
-                className="flex-1 h-12 border-none rounded-xl text-white text-sm font-semibold"
+                className="flex-1 h-12 border-none rounded-xl text-white text-sm font-medium"
                 style={{ background: 'var(--color-error)' }}
               >
                 {deleting ? 'Deleting…' : 'Delete permanently'}

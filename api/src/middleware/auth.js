@@ -1,4 +1,20 @@
 const pool = require('../db/pool');
+const { log } = require('./logger');
+
+// A Kratos session id seen for the first time is a sign-in; later requests reuse it.
+const seenSessions = new Set();
+function noteSession(userId, session, req) {
+  if (!session?.id || seenSessions.has(session.id)) return;
+  seenSessions.add(session.id);
+  if (seenSessions.size > 5000) seenSessions.clear();
+  pool.query(
+    `INSERT INTO login_events (user_id, session_id, authenticated_at, ip)
+     VALUES ($1, $2, $3, $4) ON CONFLICT (session_id) DO NOTHING RETURNING id`,
+    [userId, session.id, session.authenticated_at ?? null, req.ip ?? null]
+  ).then(r => {
+    if (r.rowCount) return pool.query('UPDATE users SET last_login = NOW() WHERE id = $1', [userId]);
+  }).catch(err => log.warn('login event record failed', { err }));
+}
 
 // Short-lived session cache — prevents concurrent requests for the same cookie
 // from hammering Kratos sessions/whoami simultaneously (causes spurious 401s).
@@ -32,7 +48,8 @@ async function requireAuth(req, res, next) {
         headers: { Cookie: cookie },
       });
       if (!resp.ok) return res.status(401).json({ error: 'Invalid or expired session' });
-      ({ identity } = await resp.json());
+      const body = await resp.json();
+      identity = { ...body.identity, _session: { id: body.id, authenticated_at: body.authenticated_at } };
       setCached(cookie, identity);
     } catch {
       return res.status(401).json({ error: 'Auth service unreachable' });
@@ -44,7 +61,7 @@ async function requireAuth(req, res, next) {
 
   try {
     const existing = await pool.query(
-      'SELECT id, role, active FROM users WHERE auth_provider_id = $1',
+      'SELECT id, role, active, is_admin FROM users WHERE auth_provider_id = $1',
       [kratosId]
     );
 
@@ -62,14 +79,19 @@ async function requireAuth(req, res, next) {
                display_name     = EXCLUDED.display_name,
                initials         = EXCLUDED.initials,
                full_name        = COALESCE(users.full_name, EXCLUDED.full_name)
-         RETURNING id, role, active`,
+         RETURNING id, role, active, is_admin`,
         [kratosId, email, name, initials, initialRole]
       );
       dbUser = result.rows[0];
     } else {
       dbUser = existing.rows[0];
-      await pool.query('UPDATE users SET last_login = NOW() WHERE id = $1', [dbUser.id]);
+      pool.query(
+        `UPDATE users SET last_seen_at = NOW()
+         WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < NOW() - INTERVAL '1 minute')`,
+        [dbUser.id]
+      ).catch(err => log.warn('last_seen_at update failed', { err }));
     }
+    noteSession(dbUser.id, identity._session, req);
 
     if (!dbUser.active) {
       return res.status(403).json({ error: 'Account deactivated' });
@@ -81,6 +103,7 @@ async function requireAuth(req, res, next) {
       name,
       id:    dbUser.id,
       roles: [dbUser.role],
+      isAdmin: !!dbUser.is_admin,
     };
   } catch (dbErr) {
     return next(dbErr);
@@ -94,6 +117,12 @@ const ROLE_HIERARCHY = {
   technician_lead: 2,
   data_manager:    3,
 };
+
+// Admin privileges: a data manager with the is_admin flag. Not a role of its own.
+function requireAdmin(req, res, next) {
+  if (req.user?.isAdmin) return next();
+  return res.status(403).json({ error: 'Admin only' });
+}
 
 function requireRole(minimumRole) {
   const requiredLevel = ROLE_HIERARCHY[minimumRole] ?? 99;
@@ -109,4 +138,4 @@ function deriveInitials(name) {
   return name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
 }
 
-module.exports = { requireAuth, requireRole, ROLE_HIERARCHY };
+module.exports = { requireAuth, requireRole, requireAdmin, ROLE_HIERARCHY };

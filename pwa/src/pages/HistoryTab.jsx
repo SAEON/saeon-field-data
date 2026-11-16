@@ -4,13 +4,45 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import {
   getVisits, getVisit, uploadFile, getStationRainfall,
-  getUsers, getStations, getOverdueStations, assignVisit, addVisitFollowupNote, updateVisitFollowupNote, reparseFile, updateStation, getStationSensorHistory,
+  getUsers, getOverdueStations, assignVisit, addVisitFollowupNote, updateVisitFollowupNote, reparseFile, updateStation, getStationSensorHistory,
 } from '../services/api.js';
 import { parseMaintType, maintFieldLabel, maintValueLabel } from '../utils/sensorMaintenance.js';
 import { sensorName } from '../utils/sensorIdentity.js';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { useStream } from '../stream/StreamContext.jsx';
+import BackButton from '../components/BackButton.jsx';
 
 const ADD_FILE_WINDOW_DAYS = 7;
+
+// Visit notes are stored as "• Site access: No issues · • Equipment: All good" (the visit form reads
+// that format back), so split them into separate items for display.
+function noteItems(notes) {
+  if (!notes) return [];
+  return notes.split(/\s+·\s+(?=•)/).map(n => n.replace(/^•\s*/, '').trim()).filter(Boolean);
+}
+
+// Short form for the key facts at the top of the visit sheet
+function rainfallPendingShort(files) {
+  if (files.length === 0) return 'No logger file';
+  if (files.some(f => f.parse_status === 'parsed')) return 'Loading…';
+  if (files.every(f => f.parse_status === 'error')) return 'File not read';
+  return 'Processing…';
+}
+
+// A titled section of the visit sheet, with an optional action on the right and a hint below the title
+function DetailSection({ title, action, hint, children }) {
+  return (
+    <section>
+      <div className="flex items-center justify-between mb-1.5 px-1">
+        <h3 className="text-[12px] font-medium text-text-med m-0">{title}</h3>
+        {action || null}
+      </div>
+      {hint && <div className="text-[11px] text-text-light mb-1.5 px-1">{hint}</div>}
+      {children}
+    </section>
+  );
+}
+
 const OVERSIGHT_ROLES = new Set(['technician_lead', 'data_manager']);
 
 function daysSince(isoDate) {
@@ -34,13 +66,6 @@ const FAMILY_CONFIG = {
   rainfall:    { label: 'Rainfall',       icon: '≀', color: '#1565C0', bg: '#EBF2FB', border: '#3B7DD8' },
   groundwater: { label: 'Groundwater',    icon: '⊥', color: '#00695C', bg: '#E0F2F1', border: '#00695C' },
   met:         { label: 'Meteorological', icon: '△', color: '#2E7D32', bg: '#E8F5E9', border: '#2E7D32' },
-};
-
-const CONDITION_STYLE = {
-  good:     { color: '#2E7D32', bg: '#E8F5E9' },
-  fair:     { color: '#E65100', bg: '#FFF3E0' },
-  poor:     { color: '#B71C1C', bg: '#FFEBEE' },
-  critical: { color: '#B71C1C', bg: '#FFEBEE' },
 };
 
 const READING_META = {
@@ -94,6 +119,19 @@ const EVENT_TYPE_LABELS = {
   calibration_check: 'Calibration check', instrument_change: 'Instrument change',
 };
 
+// Dates in readings (e.g. when the gauge was last checked) are stored as ISO text. Any value that looks
+// like one is shown in local time: "02 Sept 2026, 00:00", or "02 Sept 2026" when there is no time.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+function formatIfDate(text) {
+  if (typeof text !== 'string' || !ISO_DATE.test(text.trim())) return text;
+  const hasTime = text.length > 10;
+  const d = new Date(hasTime ? text : `${text}T00:00:00`);
+  if (isNaN(d)) return text;
+  return hasTime
+    ? d.toLocaleString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function readingValue(r) {
   if (r.value_numeric != null) {
     const meta = READING_META[r.reading_type];
@@ -110,44 +148,12 @@ function readingValue(r) {
       }
     } catch {}
   }
+  if (ISO_DATE.test(text.trim())) return formatIfDate(text);
   if (r.reading_type === 'raining') return text === 'true' ? 'Yes' : 'No';
   if (r.reading_type === 'no_rainfall_confirmed') return 'Confirmed';
   if (r.reading_type === 'event_type') return EVENT_TYPE_LABELS[text] || text;
   if (r.reading_type === 'did_tip') return text === 'yes' ? 'Yes' : 'No';
   return text || '—';
-}
-
-// ── Status badge ──────────────────────────────────────────────────────────────
-
-const STATUS_COLORS = {
-  draft:     { bg: '#F5F5F5', color: '#757575', label: 'Draft'     },
-  submitted: { bg: '#E8F5E9', color: '#2E7D32', label: 'Submitted' },
-  approved:  { bg: '#E3F2FD', color: '#1565C0', label: 'Approved'  },
-  flagged:   { bg: '#FFF3E0', color: '#E65100', label: 'Flagged'   },
-};
-
-function StatusBadge({ status }) {
-  // A submitted visit is the normal state, and its site condition already shows it was visited
-  if (status === 'submitted') return null;
-  const s = STATUS_COLORS[status] || { bg: '#F5F5F5', color: '#616161', label: status };
-  return (
-    <span style={{
-      fontSize: 10, fontWeight: 700, padding: '2px 7px',
-      borderRadius: 4, background: s.bg, color: s.color,
-      letterSpacing: '0.04em', textTransform: 'uppercase',
-    }}>
-      {s.label}
-    </span>
-  );
-}
-
-// ── Overdue urgency helpers ───────────────────────────────────────────────────
-
-function daysSinceLabel(days) {
-  if (days == null) return 'Never visited';
-  if (days === 0)   return 'Visited today';
-  if (days === 1)   return '1 day ago';
-  return `${days} days ago`;
 }
 
 // ── Assign visit sheet ────────────────────────────────────────────────────────
@@ -212,11 +218,11 @@ function AssignVisitSheet({ visit, technicians, onClose, onAssigned }) {
         {error && <div className="text-[12px] text-error mb-3">{error}</div>}
         <div className="flex gap-2.5">
           <button onClick={onClose} disabled={saving}
-            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold" style={{ fontSize: 13 }}>
+            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium" style={{ fontSize: 13 }}>
             Cancel
           </button>
           <button onClick={handleSave} disabled={saving}
-            className="flex-1 h-12 rounded-xl bg-navy text-white text-sm font-semibold border-none" style={{ fontSize: 13 }}>
+            className="flex-1 h-12 rounded-xl bg-navy text-white text-sm font-medium border-none" style={{ fontSize: 13 }}>
             {saving ? 'Saving…' : 'Assign'}
           </button>
         </div>
@@ -285,11 +291,11 @@ function AssignStationSheet({ station, technicians, onClose, onAssigned }) {
         {error && <div className="text-[12px] text-error mb-3">{error}</div>}
         <div className="flex gap-2.5">
           <button onClick={onClose} disabled={saving}
-            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold" style={{ fontSize: 13 }}>
+            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium" style={{ fontSize: 13 }}>
             Cancel
           </button>
           <button onClick={handleSave} disabled={saving}
-            className="flex-1 h-12 rounded-xl bg-navy text-white text-sm font-semibold border-none" style={{ fontSize: 13 }}>
+            className="flex-1 h-12 rounded-xl bg-navy text-white text-sm font-medium border-none" style={{ fontSize: 13 }}>
             {saving ? 'Saving…' : 'Assign'}
           </button>
         </div>
@@ -344,7 +350,7 @@ function AddFileSheet({ visit, onClose }) {
           style={{ padding: '24px 16px' }}
         >
           <div className="text-[28px] mb-1.5">▢</div>
-          <div className="text-[13px] font-semibold text-text-dark mb-1">
+          <div className="text-[13px] font-medium text-text-dark mb-1">
             {dragging ? 'Drop here' : 'Tap to select a file'}
           </div>
           <input ref={inputRef} type="file" multiple onChange={e => { addFiles(e.target.files); e.target.value = ''; }} className="hidden" />
@@ -353,7 +359,7 @@ function AddFileSheet({ visit, onClose }) {
           <div key={f.localId} className="flex items-center justify-between py-2"
             style={{ borderBottom: '1px solid var(--color-surface-dark)' }}>
             <span className="text-[12px] font-medium text-text-dark truncate flex-1 mr-2">{f.name}</span>
-            <span className={`text-[11px] font-semibold shrink-0 ${
+            <span className={`text-[11px] font-medium shrink-0 ${
               f.parseState === 'parsed'  ? 'text-success' :
               f.parseState === 'error'   ? 'text-error'   :
               f.parseState === 'pending' ? 'text-warning'  : 'text-blue'
@@ -387,6 +393,7 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
   const [followupNoteErr,     setFollowupNoteErr]     = useState(null);
   const [editingId,       setEditingId]       = useState(null);
   const [editText,        setEditText]        = useState('');
+  const [addingNote,      setAddingNote]      = useState(false);
   const me = useAuth();
   const [sensorNames,     setSensorNames]     = useState({});
 
@@ -432,6 +439,7 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
       const saved = await addVisitFollowupNote(visitId, text);
       setVisit(v => ({ ...v, followup_notes: [...(v.followup_notes || []), saved] }));
       setFollowupNote('');
+      setAddingNote(false);
     } catch (err) {
       setFollowupNoteErr(err.message || 'Could not save the note — please try again.');
     } finally {
@@ -497,6 +505,24 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
   const hasUnmapped    = (visit.files || []).some(f => f.has_unmapped_columns);
   const canAssign      = isOversight && (visit.status === 'draft' || visit.status === 'submitted');
 
+  const files        = visit.files || [];
+  const failedFiles  = files.filter(f => f.parse_status === 'error');
+  const readingRows  = [...requiredReadings, ...optionalReadings];
+  const condition    = siteReading?.value_text ? siteReading.value_text.charAt(0).toUpperCase() + siteReading.value_text.slice(1) : null;
+  const notes        = noteItems(visit.notes);
+  const followups    = visit.followup_notes || [];
+  const canFollowUp  = ['submitted', 'approved', 'flagged'].includes(visit.status);
+
+  const facts = [
+    condition && ['Site condition', condition],
+    ['Logger files', files.length ? `${files.length}${failedFiles.length ? ` · ${failedFiles.length} failed` : ''}` : 'None'],
+    ['Readings', String(readingRows.length + (siteReading ? 1 : 0))],
+    visit.data_family === 'rainfall' && ['Rainfall',
+      rainfallSummary
+        ? `${rainfallSummary.totalMm.toFixed(1)} mm · ${rainfallSummary.days} day${rainfallSummary.days !== 1 ? 's' : ''}`
+        : rainfallPendingShort(files)],
+  ].filter(Boolean);
+
   return (
     <div className="back-sheet-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="back-sheet" style={{ maxHeight: '88vh', display: 'flex', flexDirection: 'column' }}>
@@ -507,318 +533,232 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
         </div>
 
         {/* Header */}
-        <div className="flex items-start justify-between px-5 py-3 shrink-0">
-          <div>
+        <div className="flex items-start justify-between gap-3 px-5 pt-3 pb-3 shrink-0" style={{ borderBottom: '1px solid var(--color-border)' }}>
+          <BackButton onClick={onClose} variant="light" label="Back to visits" />
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <div className="text-[14px] font-bold text-text-dark">
-                {visit.station_display_name}
-              </div>
-              <StatusBadge status={visit.status} />
+              <div className="text-[15px] font-bold text-text-dark truncate">{visit.station_display_name}</div>
+              {STATUS_TAG[visit.status] && <Tag>{STATUS_TAG[visit.status]}</Tag>}
             </div>
-            <div className="text-[11px] text-text-light mt-0.5">
+            <div className="text-[12px] text-text-light mt-0.5">
               {fmtDateTime(visit.visited_at)} · {visit.technician_name}
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {canAssign && (
-              <button
-                onClick={() => setAssignOpen(true)}
-                className="h-7 px-2.5 rounded-lg text-[11px] font-semibold border-none"
-                style={{ fontSize: 11, background: '#EAF0FB', color: 'var(--color-navy)' }}
-              >
+              <button onClick={() => setAssignOpen(true)} className="detail-link-btn">
                 {visit.assigned_technician_id ? 'Reassign' : 'Assign'}
               </button>
             )}
-            <button
-              onClick={onClose}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-text-light text-[16px] bg-transparent border-none"
-              style={{ fontSize: 16, border: '1px solid var(--color-border)' }}
-            >✕</button>
           </div>
         </div>
 
         {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto px-4 pb-6">
+        <div className="flex-1 overflow-y-auto px-4 pt-3 pb-6 flex flex-col gap-4">
 
-          {/* Unmapped column warning */}
-          {hasUnmapped && onGoToColumns && (
-            <button
-              onClick={() => { onGoToColumns(); onClose(); }}
-              className="w-full text-left rounded-xl px-3.5 py-2.5 mb-3.5 bg-transparent border-none cursor-pointer"
-              style={{ background: '#FFF8E1', border: '1px solid #F9A825' }}
-            >
-              <span className="text-[12px] font-semibold" style={{ color: '#F57F17' }}>
-                ⚠ Unknown column names detected — Tap here to map them
-              </span>
-            </button>
-          )}
-
-          {/* Site condition banner */}
-          {siteReading && (
-            <div
-              className="flex items-center justify-between rounded-xl px-3.5 py-2.5 mb-3.5"
-              style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
-            >
-              <span className="text-[12px] font-semibold text-text-light">Overall site condition</span>
-              <span className="text-[13px] font-bold text-text-dark">
-                {siteReading.value_text}
-              </span>
+          {/* Problems first */}
+          {(hasUnmapped || failedFiles.length > 0) && (
+            <div className="detail-notice">
+              {failedFiles.length > 0 && (
+                <div>⚠ {failedFiles.length === 1 ? 'A logger file' : `${failedFiles.length} logger files`} could not be read. See Logger files below.</div>
+              )}
+              {hasUnmapped && (
+                onGoToColumns ? (
+                  <button onClick={() => { onGoToColumns(); onClose(); }} className="detail-link-btn p-0 text-left">
+                    ⚠ Unrecognised column names in a logger file. Match them in Pheno →
+                  </button>
+                ) : <div>⚠ Unrecognised column names in a logger file. A data manager will match them.</div>
+              )}
             </div>
           )}
+
+          {/* Key facts */}
+          <dl className="detail-facts">
+            {facts.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
 
           {/* Visit notes — as written during the visit; locked once submitted */}
-          {visit.notes && (
-            <div className="bg-white rounded-xl px-3.5 py-3 mb-3.5" style={{ border: '1.5px solid var(--color-border)' }}>
-              <div className="text-[11px] font-semibold text-text-light uppercase tracking-wide mb-1.5">Visit notes</div>
-              <div className="text-[13px] text-text-med leading-relaxed whitespace-pre-wrap">{visit.notes}</div>
-            </div>
+          {notes.length > 0 && (
+            <DetailSection title="Visit notes">
+              <div className="detail-panel px-3.5 py-2.5">
+                {notes.length > 1 ? (
+                  <ul className="text-[13px] text-text-med leading-relaxed m-0 pl-4" style={{ listStyle: 'disc' }}>
+                    {notes.map((n, i) => <li key={i}>{n}</li>)}
+                  </ul>
+                ) : (
+                  <div className="text-[13px] text-text-med leading-relaxed whitespace-pre-wrap">{notes[0]}</div>
+                )}
+              </div>
+            </DetailSection>
           )}
 
           {/* Follow-up notes — the only notes that stay editable after submission */}
-          {['submitted', 'approved', 'flagged'].includes(visit.status) && (
-            <div className="bg-white rounded-xl px-3.5 py-3 mb-3.5" style={{ border: '1.5px solid var(--color-border)' }}>
-              <div className="text-[11px] font-semibold text-text-light uppercase tracking-wide mb-1.5">Follow-up notes</div>
-              {(visit.followup_notes || []).map(n => {
-                const canEdit = n.author_id === me?.id;   // only the person who wrote a follow-up note can change it
-                return (
-                  <div key={n.id} className="mb-2.5">
-                    {editingId === n.id ? (
-                      <>
-                        <textarea
-                          value={editText}
-                          onChange={e => setEditText(e.target.value)}
-                          rows={3}
-                          className="notes-textarea w-full"
-                          style={{ fontSize: 12 }}
-                        />
-                        <div className="flex gap-3 mt-1">
-                          <button onClick={() => handleSaveEdit(n.id)} disabled={!editText.trim() || followupNoteSaving}
-                            className="text-[12px] font-bold" style={{ color: 'var(--color-navy)' }}>Save</button>
-                          <button onClick={() => { setEditingId(null); setFollowupNoteErr(null); }}
-                            className="text-[12px] text-text-light">Cancel</button>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-[13px] text-text-med leading-relaxed whitespace-pre-wrap">{n.note}</div>
-                        <div className="text-[10px] text-text-light mt-0.5">
-                          Added by {n.author_name || 'Unknown'} · {new Date(n.created_at).toLocaleString('en-ZA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                          {n.edited_at && ` · edited by ${n.edited_by_name || 'Unknown'}, ${new Date(n.edited_at).toLocaleString('en-ZA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}
-                          {canEdit && (
-                            <button onClick={() => { setEditingId(n.id); setEditText(n.note); setFollowupNoteErr(null); }}
-                              className="ml-2 font-semibold" style={{ color: 'var(--color-navy)' }}>Edit</button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-              <textarea
-                value={followupNote}
-                onChange={e => setFollowupNote(e.target.value)}
-                placeholder="Add a note to this visit…"
-                rows={2}
-                className="notes-textarea w-full"
-                style={{ fontSize: 12 }}
-              />
-              {followupNoteErr && <div className="text-[11px] mt-1" style={{ color: '#C62828' }}>{followupNoteErr}</div>}
-              <button
-                onClick={handleAddFollowupNote}
-                disabled={!followupNote.trim() || followupNoteSaving}
-                className="mt-2 text-[11px] font-semibold text-white px-2.5 py-1 rounded-md border-none"
-                style={{ fontSize: 11, background: 'var(--color-navy)', opacity: !followupNote.trim() || followupNoteSaving ? 0.5 : 1 }}
-              >
-                {followupNoteSaving ? 'Saving…' : 'Add note'}
-              </button>
-            </div>
-          )}
-
-          {/* Logger files */}
-          <div className="mb-3.5">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-bold text-text-light uppercase tracking-wide">
-                Logger files ({(visit.files || []).length})
-              </span>
-              {canAddFile && (
-                <button
-                  onClick={() => setShowAdd(true)}
-                  className="text-[11px] font-semibold text-white px-2.5 py-1 rounded-md border-none"
-                  style={{ fontSize: 11, background: '#3B7DD8' }}
-                >
-                  + Add file
+          {canFollowUp && (
+            <DetailSection
+              title="Follow-up notes"
+              action={!addingNote && (
+                <button onClick={() => setAddingNote(true)}
+                  className="h-8 px-3 rounded-lg border-none bg-navy text-white text-[12px] font-medium">
+                  + Add note
                 </button>
               )}
-            </div>
-
-            {(visit.files || []).length === 0 ? (
-              <div className="text-[12px] text-text-light text-center py-3">No files uploaded</div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {visit.files.map(f => {
-                  const ext        = f.original_name.split('.').pop().toUpperCase();
-                  const isParsed   = f.parse_status === 'parsed';
-                  const isError    = f.parse_status === 'error';
-                  const isRep      = reparsing.has(f.id);
-                  const borderCol  = isError ? '#FECACA' : 'var(--color-border)';
-                  return (
-                    <div key={f.id} className="bg-white rounded-xl px-3 py-2.5"
-                      style={{ border: `1.5px solid ${borderCol}` }}>
-                      <div className="flex items-center gap-2.5">
-                        <div className="rounded-md text-[10px] font-bold shrink-0 px-1.5 py-0.5"
-                          style={{ background: 'var(--color-surface-dark)', color: 'var(--color-text-light)' }}>
-                          .{ext}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="text-[12px] font-semibold text-text-dark truncate">{f.original_name}</div>
-                          {f.date_range_start && (
-                            <div className="text-[10px] text-text-light mt-0.5">
-                              {fmtDate(f.date_range_start)} — {fmtDate(f.date_range_end)}
-                              {f.record_count != null && (
-                                <span className="ml-1.5">
-                                  {Number(f.record_count).toLocaleString()} records
-                                </span>
+            >
+              {followups.length === 0 && !addingNote && (
+                <div className="text-[12px] text-text-light px-1">No follow-up notes yet.</div>
+              )}
+              {(followups.length > 0 || addingNote) && (
+                <div className="detail-panel">
+                  {followups.map(n => {
+                    const canEdit = n.author_id === me?.id;   // only the person who wrote a follow-up note can change it
+                    return (
+                      <div key={n.id} className="px-3.5 py-2.5" style={{ borderBottom: '1px solid var(--color-border)' }}>
+                        {editingId === n.id ? (
+                          <>
+                            <textarea value={editText} onChange={e => setEditText(e.target.value)} rows={3}
+                              className="notes-textarea w-full" style={{ fontSize: 12 }} />
+                            <div className="flex gap-3 mt-1">
+                              <button onClick={() => handleSaveEdit(n.id)} disabled={!editText.trim() || followupNoteSaving}
+                                className="text-[12px] font-bold" style={{ color: 'var(--color-navy)' }}>Save</button>
+                              <button onClick={() => { setEditingId(null); setFollowupNoteErr(null); }}
+                                className="text-[12px] text-text-light">Cancel</button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-[13px] text-text-med leading-relaxed whitespace-pre-wrap">{n.note}</div>
+                            <div className="text-[11px] text-text-light mt-0.5">
+                              {n.author_name || 'Unknown'} · {new Date(n.created_at).toLocaleString('en-ZA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                              {n.edited_at && ` · edited by ${n.edited_by_name || 'Unknown'}, ${new Date(n.edited_at).toLocaleString('en-ZA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}
+                              {canEdit && (
+                                <button onClick={() => { setEditingId(n.id); setEditText(n.note); setFollowupNoteErr(null); }}
+                                  className="ml-2 font-medium" style={{ color: 'var(--color-navy)' }}>Edit</button>
                               )}
                             </div>
-                          )}
-                          {f.parse_error && (
-                            <div className="text-[10px] text-error mt-0.5">{f.parse_error}</div>
-                          )}
-                          {f.has_unmapped_columns && onGoToColumns && (
-                            <button
-                              onClick={() => { onGoToColumns(); onClose(); }}
-                              className="text-[10px] font-semibold mt-0.5 text-left bg-transparent border-none p-0 cursor-pointer"
-                              style={{ fontSize: 10, color: '#F57F17', textDecoration: 'underline dotted' }}
-                            >
-                              Unknown column names — tap to map
-                            </button>
-                          )}
-                          {f.rainfall_status && (
-                            <div className="text-[10px] mt-0.5" style={{
-                              color: f.rainfall_status === 'done' ? '#2E7D32' : f.rainfall_status === 'error' ? '#C62828' : '#757575'
-                            }}>
-                              rainfall: {f.rainfall_status}
-                              {f.rainfall_error && ` — ${f.rainfall_error}`}
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          <span className={`text-[11px] font-semibold ${isParsed ? 'text-text-light' : isError ? 'text-error' : 'text-warning'}`}>
-                            {isParsed ? 'Parsed' : isError ? '⚠ Failed' : 'Processing'}
-                          </span>
-                          {isOversight && (
-                            <button
-                              disabled={isRep}
-                              onClick={() => handleReparse(f.id)}
-                              style={{ fontSize: 10, fontWeight: 600, padding: '2px 7px', borderRadius: 5,
-                                border: '1.5px solid var(--color-border)', background: 'white',
-                                color: 'var(--color-text-dark)', opacity: isRep ? 0.5 : 1,
-                                cursor: isRep ? 'default' : 'pointer', whiteSpace: 'nowrap' }}
-                            >
-                              {isRep ? '…' : '↺ Reparse'}
-                            </button>
-                          )}
-                        </div>
+                          </>
+                        )}
                       </div>
+                    );
+                  })}
+                  {addingNote && (
+                    <div className="px-3.5 py-2.5">
+                      <textarea value={followupNote} onChange={e => setFollowupNote(e.target.value)}
+                        placeholder="Add a note to this visit…" rows={2} autoFocus
+                        className="notes-textarea w-full" style={{ fontSize: 12 }} />
+                      {followupNoteErr && <div className="text-[11px] mt-1" style={{ color: '#C62828' }}>{followupNoteErr}</div>}
+                      <div className="flex gap-3 mt-2 items-center">
+                        <button onClick={async () => { await handleAddFollowupNote(); }}
+                          disabled={!followupNote.trim() || followupNoteSaving}
+                          className="text-[12px] font-medium text-white px-3 py-1.5 rounded-md border-none"
+                          style={{ background: 'var(--color-navy)', opacity: !followupNote.trim() || followupNoteSaving ? 0.5 : 1 }}>
+                          {followupNoteSaving ? 'Saving…' : 'Save note'}
+                        </button>
+                        <button onClick={() => { setAddingNote(false); setFollowupNote(''); setFollowupNoteErr(null); }}
+                          className="text-[12px] text-text-light bg-transparent border-none">Cancel</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </DetailSection>
+          )}
+
+          {/* Manual readings */}
+          {readingRows.length > 0 && (
+            <DetailSection title="Readings">
+              <div className="detail-panel">
+                {readingRows.map(r => {
+                  const meta = READING_META[r.reading_type] || { label: r.reading_type.replace(/_/g, ' '), unit: '' };
+                  return (
+                    <div key={r.id} className="detail-row">
+                      <span className="text-[12px] text-text-med">{meta.label}</span>
+                      <span className="text-[13px] font-bold text-text-dark text-right">{readingValue(r)}</span>
                     </div>
                   );
                 })}
               </div>
-            )}
-
-            {!canAddFile && (
-              <div className="text-[10px] text-text-light text-center mt-2">
-                Add file window closed — visits lock 7 days after submission
-              </div>
-            )}
-          </div>
-
-          {/* Processed rainfall summary — rainfall stations only */}
-          {visit.data_family === 'rainfall' && (
-            <div className="mb-3.5">
-              <div className="text-[11px] font-bold text-text-light uppercase tracking-wide mb-2">
-                Processed rainfall
-              </div>
-              <div className="bg-white rounded-xl px-3.5 py-3" style={{ border: '1.5px solid var(--color-border)' }}>
-                {rainfallSummary ? (
-                  <div className="flex items-center justify-between">
-                    <span className="text-[12px] text-text-med">Total recorded</span>
-                    <span className="text-[13px] font-bold text-text-dark">
-                      {rainfallSummary.totalMm.toFixed(1)} mm over {rainfallSummary.days} day{rainfallSummary.days !== 1 ? 's' : ''}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="text-[12px] text-text-light">
-                    {(visit.files || []).some(f => f.parse_status === 'parsed') ? 'Loading…' : 'Processing…'}
-                  </div>
-                )}
-              </div>
-            </div>
+            </DetailSection>
           )}
 
           {/* Sensor maintenance */}
           {Object.keys(maintBySensor).length > 0 && (
-            <div>
-              <div className="text-[11px] font-bold text-text-light uppercase tracking-wide mb-2">
-                Sensor maintenance
-              </div>
+            <DetailSection title="Sensor maintenance">
               <div className="flex flex-col gap-2">
                 {Object.entries(maintBySensor).map(([sensorId, rows]) => (
-                  <div key={sensorId} className="bg-white rounded-xl overflow-hidden" style={{ border: '1.5px solid var(--color-border)' }}>
-                    <div className="px-3.5 py-2 text-[12px] font-bold text-text-dark bg-surface" style={{ borderBottom: '1px solid var(--color-surface-dark)' }}>
+                  <div key={sensorId} className="detail-panel">
+                    <div className="px-3.5 py-2 text-[12px] font-bold text-text-dark bg-surface" style={{ borderBottom: '1px solid var(--color-border)' }}>
                       {sensorNames[sensorId] || `Sensor #${sensorId}`}
                     </div>
-                    {rows.map((r, i) => (
-                      <div key={r.id} className="flex items-center justify-between gap-3 px-3.5 py-2"
-                        style={{ borderBottom: i < rows.length - 1 ? '1px solid var(--color-surface-dark)' : 'none' }}>
+                    {rows.map(r => (
+                      <div key={r.id} className="detail-row">
                         <span className="text-[12px] text-text-med">{maintFieldLabel(r.key)}</span>
-                        <span className="text-[13px] font-bold text-text-dark text-right">{maintValueLabel(r.key, r)}</span>
+                        <span className="text-[13px] font-bold text-text-dark text-right">{formatIfDate(maintValueLabel(r.key, r))}</span>
                       </div>
                     ))}
                   </div>
                 ))}
               </div>
-            </div>
+            </DetailSection>
           )}
 
-          {/* Manual readings */}
-          {(requiredReadings.length > 0 || optionalReadings.length > 0) && (
-            <div>
-              <div className="text-[11px] font-bold text-text-light uppercase tracking-wide mb-2">
-                Manual readings
-              </div>
-              <div className="bg-white rounded-xl overflow-hidden" style={{ border: '1.5px solid var(--color-border)' }}>
-                {requiredReadings.map((r, i) => {
-                  const meta = READING_META[r.reading_type] || { label: r.reading_type.replace(/_/g, ' '), unit: '' };
+          {/* Logger files */}
+          <DetailSection
+            title="Logger files"
+            action={canAddFile && <button onClick={() => setShowAdd(true)} className="detail-link-btn">+ Add file</button>}
+            hint={!canAddFile ? 'Files can be added for 7 days after the visit.' : null}
+          >
+            {files.length === 0 ? (
+              <div className="detail-panel px-3.5 py-3 text-[12px] text-text-light">No logger file was uploaded for this visit.</div>
+            ) : (
+              <div className="detail-panel">
+                {files.map(f => {
+                  const isParsed = f.parse_status === 'parsed';
+                  const isError  = f.parse_status === 'error';
+                  const isRep    = reparsing.has(f.id);
                   return (
-                    <div key={r.id} className="flex items-center justify-between px-3.5 py-2.5"
-                      style={{ borderBottom: (i < requiredReadings.length - 1 || optionalReadings.length > 0) ? '1px solid var(--color-surface-dark)' : 'none' }}>
-                      <span className="text-[12px] font-medium text-text-med">{meta.label}</span>
-                      <span className="text-[13px] font-bold text-text-dark">{readingValue(r)}</span>
+                    <div key={f.id} className="detail-row items-start">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12px] font-medium text-text-dark truncate">{f.original_name}</div>
+                        {f.date_range_start && (
+                          <div className="text-[11px] text-text-light mt-0.5">
+                            {fmtDate(f.date_range_start)} – {fmtDate(f.date_range_end)}
+                            {f.record_count != null && ` · ${Number(f.record_count).toLocaleString()} records`}
+                          </div>
+                        )}
+                        {f.parse_error && <div className="text-[11px] text-text-dark mt-0.5">⚠ {f.parse_error}</div>}
+                        {f.rainfall_status && f.rainfall_status !== 'done' && (
+                          <div className="text-[11px] text-text-light mt-0.5">
+                            Rainfall processing: {f.rainfall_status}{f.rainfall_error && ` — ${f.rainfall_error}`}
+                          </div>
+                        )}
+                        {f.has_unmapped_columns && onGoToColumns && (
+                          <button onClick={() => { onGoToColumns(); onClose(); }} className="detail-link-btn p-0 mt-0.5 text-[11px]">
+                            Unrecognised column names: match them in Pheno →
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className="text-[11px] font-medium text-text-light">
+                          {isParsed ? 'Parsed' : isError ? '⚠ Failed' : 'Processing'}
+                        </span>
+                        {isOversight && (
+                          <button disabled={isRep} onClick={() => handleReparse(f.id)} className="detail-link-btn p-0 text-[11px]"
+                            style={{ opacity: isRep ? 0.5 : 1 }}>
+                            {isRep ? 'Reparsing…' : '↺ Reparse'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
-                {optionalReadings.length > 0 && (
-                  <>
-                    <div className="px-3.5 py-1.5 text-[10px] font-semibold text-text-light uppercase tracking-wide bg-surface"
-                      style={{ borderTop: requiredReadings.length > 0 ? '1px solid var(--color-surface-dark)' : 'none', borderBottom: '1px solid var(--color-surface-dark)' }}>
-                      Optional
-                    </div>
-                    {optionalReadings.map((r, i) => {
-                      const meta = READING_META[r.reading_type] || { label: r.reading_type.replace(/_/g, ' '), unit: '' };
-                      return (
-                        <div key={r.id} className="flex items-center justify-between px-3.5 py-2.5 opacity-80"
-                          style={{ borderBottom: i < optionalReadings.length - 1 ? '1px solid var(--color-surface-dark)' : 'none' }}>
-                          <span className="text-[12px] text-text-light">{meta.label}</span>
-                          <span className="text-[13px] font-semibold text-text-med">{readingValue(r)}</span>
-                        </div>
-                      );
-                    })}
-                  </>
-                )}
               </div>
-            </div>
-          )}
+            )}
+          </DetailSection>
+
 
         </div>
       </div>
@@ -844,25 +784,142 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
 
 // ── History Tab ───────────────────────────────────────────────────────────────
 
-export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
+// ── Compact list ──────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 50;
+
+// History filters. "Needs attention" = a logger file failed to read, has a data gap or has unrecognised
+// columns. Approved and Flagged visit statuses exist but nothing sets them yet (no review step), so they
+// are not offered; such visits still show under All with a tag.
+const STATUS_FILTERS = ['all', 'draft', 'submitted', 'attention', 'overdue'];
+const STATUS_FILTER_LABEL = { all: 'All', draft: 'Draft', submitted: 'Submitted', attention: 'Needs attention', overdue: 'Overdue' };
+
+function groupByMonth(visits) {
+  const groups = [];
+  for (const v of visits) {
+    const d = new Date(v.visited_at);
+    const key = `${d.getFullYear()}-${d.getMonth()}`;
+    let g = groups[groups.length - 1];
+    if (!g || g.key !== key) {
+      g = { key, label: d.toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' }), visits: [] };
+      groups.push(g);
+    }
+    g.visits.push(v);
+  }
+  return groups;
+}
+
+function SearchBox({ value, onChange }) {
+  return (
+    <div className="relative flex-1 min-w-0" style={{ maxWidth: 340 }}>
+      <input
+        type="search" value={value} onChange={e => onChange(e.target.value)}
+        placeholder="Search station…" aria-label="Search by station name"
+        className="w-full h-8 pl-3 pr-8 rounded-lg border border-border bg-white text-text-dark"
+        style={{ fontSize: 12 }}
+      />
+      {value && (
+        <button onClick={() => onChange('')} aria-label="Clear search"
+          className="absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 border-none bg-transparent text-text-light"
+          style={{ fontSize: 14, lineHeight: 1 }}>×</button>
+      )}
+    </div>
+  );
+}
+
+// Plain tag for the few things worth noticing; normal cases (submitted, good) show nothing
+function Tag({ children }) {
+  return (
+    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded whitespace-nowrap"
+      style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-med)', background: 'var(--color-surface)' }}>
+      {children}
+    </span>
+  );
+}
+
+const STATUS_TAG = { draft: 'Draft', approved: 'Approved', flagged: 'Flagged' };
+
+function VisitRow({ v, showWho, onOpen }) {
+  const d = new Date(v.visited_at);
+  const condition = (v.site_condition || '').trim();
+  const unusualCondition = condition && condition.toLowerCase() !== 'good';
+  const details = [
+    showWho ? (v.technician_name || 'Unknown') : null,
+    v.file_count > 0 ? `${v.file_count} file${v.file_count !== 1 ? 's' : ''}` : 'no files',
+    `${v.reading_count} reading${v.reading_count !== 1 ? 's' : ''}`,
+  ].filter(Boolean).join(' · ');
+  const warnings = [
+    v.file_error_count > 0 ? `${v.file_error_count} failed to read` : null,
+    v.file_gap_count > 0 ? `${v.file_gap_count} gap${v.file_gap_count !== 1 ? 's' : ''}` : null,
+    v.file_unmapped_count > 0 ? 'unrecognised columns' : null,
+  ].filter(Boolean);
+
+  return (
+    <button onClick={onOpen} className="compact-row">
+      <div className="compact-date">
+        <div className="text-[15px] text-text-dark tabular-nums leading-none">{String(d.getDate()).padStart(2, '0')}</div>
+        <div className="text-[10px] text-text-light mt-0.5">{d.toLocaleDateString('en-ZA', { month: 'short' })}</div>
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-[13px] font-medium text-text-dark truncate">{v.station_display_name}</div>
+        <div className="text-[11px] text-text-light truncate">
+          {details}
+          {warnings.length > 0 && <span className="text-text-dark"> · ⚠ {warnings.join(' · ')}</span>}
+        </div>
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        {unusualCondition && <Tag>{condition.charAt(0).toUpperCase() + condition.slice(1)}</Tag>}
+        {STATUS_TAG[v.status] && <Tag>{STATUS_TAG[v.status]}</Tag>}
+        <span className="text-border text-[18px] leading-none ml-1" aria-hidden="true">›</span>
+      </div>
+    </button>
+  );
+}
+
+export default function HistoryTab({ defaultScope = 'mine', onGoToColumns, initialStatus = 'all', initialVisitId = null }) {
   const user  = useAuth();
   const isOversight = OVERSIGHT_ROLES.has(user?.role);
+  const { family: streamFamily } = useStream();
 
   const [scope,         setScope]         = useState(defaultScope);
-  const [statusFilter,  setStatusFilter]  = useState('all');
+  const [statusFilter,  setStatusFilter]  = useState(initialStatus);
   const [familyFilter,  setFamilyFilter]  = useState('all');
   const [techFilter,    setTechFilter]    = useState('');
-  const [stationFilter, setStationFilter] = useState('');
+  const [search,        setSearch]        = useState('');   // what is typed
+  const [query,         setQuery]         = useState('');   // what is searched (after a short pause)
 
   const [visits,          setVisits]          = useState([]);
   const [overdueStations, setOverdueStations] = useState([]);
   const [technicians,     setTechnicians]     = useState([]);
-  const [stations,        setStations]        = useState([]);
   const [loading,         setLoading]         = useState(true);
-  const [selectedId,      setSelectedId]      = useState(null);
+  const [hasMore,         setHasMore]         = useState(false);
+  const [loadingMore,     setLoadingMore]     = useState(false);
+  const [selectedId,      setSelectedId]      = useState(initialVisitId);
   const [assignTarget,    setAssignTarget]    = useState(null);
 
   const isOverdueMode = scope === 'all' && statusFilter === 'overdue';
+  // Inside a stream every list shows only that stream; otherwise the family chips filter (mine scope only)
+  const family = streamFamily ?? (scope === 'mine' && familyFilter !== 'all' ? familyFilter : null);
+
+  // Search a moment after typing stops, so the server is not asked on every key press
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // The same filters for the first page and for "Show older visits"
+  const visitParams = useCallback(() => {
+    const params = { limit: PAGE_SIZE, family: family || undefined, q: query || undefined };
+    if (scope === 'all') {
+      if (statusFilter === 'attention') params.attention = true;
+      else if (statusFilter !== 'all') params.status = statusFilter;
+      if (techFilter) params.technician_id = techFilter;
+    } else {
+      params.status = 'submitted';
+      params.technician_id = user?.id;
+    }
+    return params;
+  }, [scope, statusFilter, techFilter, family, query, user?.id]);
 
   const load = useCallback(async () => {
     if (!user?.id) return;
@@ -872,35 +929,39 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
         const [s, u] = await Promise.all([getOverdueStations(), getUsers()]);
         setOverdueStations(s || []);
         setTechnicians((u || []).filter(u => (u.role === 'technician' || u.role === 'technician_lead') && u.active));
-      } else if (scope === 'all') {
-        const params = {};
-        if (statusFilter !== 'all') params.status = statusFilter;
-        if (techFilter)    params.technician_id = techFilter;
-        if (stationFilter) params.station_id = stationFilter;
-        const [v, u, s] = await Promise.all([getVisits(params), getUsers(), getStations()]);
-        setVisits(v || []);
-        setTechnicians((u || []).filter(u => (u.role === 'technician' || u.role === 'technician_lead') && u.active));
-        setStations(s || []);
       } else {
-        const v = await getVisits({ status: 'submitted', technician_id: user.id });
+        const [v, u] = await Promise.all([getVisits(visitParams()), scope === 'all' ? getUsers() : null]);
         setVisits(v || []);
+        setHasMore((v || []).length === PAGE_SIZE);
+        if (u) setTechnicians(u.filter(t => (t.role === 'technician' || t.role === 'technician_lead') && t.active));
       }
     } catch {}
     finally { setLoading(false); }
-  }, [user?.id, scope, statusFilter, techFilter, stationFilter, isOverdueMode]);
+  }, [user?.id, scope, isOverdueMode, visitParams]);
 
   useEffect(() => { load(); }, [load]);
   useOnReconnect(load);
 
-  // Client-side family filter (mine scope only)
-  const displayedVisits = (scope === 'mine' && familyFilter !== 'all')
-    ? visits.filter(v => v.data_family === familyFilter)
-    : visits;
+  async function loadMore() {
+    const last = visits[visits.length - 1];
+    if (!last) return;
+    setLoadingMore(true);
+    try {
+      const older = await getVisits({ ...visitParams(), before: last.visited_at });
+      setVisits(prev => [...prev, ...(older || []).filter(v => !prev.some(p => p.id === v.id))]);
+      setHasMore((older || []).length === PAGE_SIZE);
+    } catch { /* offline: the button stays so it can be tried again */ }
+    finally { setLoadingMore(false); }
+  }
 
-  // Overdue station filtering
+  const displayedVisits = family ? visits.filter(v => v.data_family === family) : visits;
+  const monthGroups = groupByMonth(displayedVisits);
+
+  // Overdue station filtering (the search box matches the station name here too)
   const filteredOverdue = overdueStations.filter(s => {
-    if (techFilter    && String(s.assigned_technician_id) !== String(techFilter))    return false;
-    if (stationFilter && String(s.id)                     !== String(stationFilter)) return false;
+    if (streamFamily && s.data_family !== streamFamily)                             return false;
+    if (techFilter   && String(s.assigned_technician_id) !== String(techFilter))  return false;
+    if (query        && !s.display_name.toLowerCase().includes(query.toLowerCase())) return false;
     return true;
   });
 
@@ -913,7 +974,8 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
     ));
   }
 
-  if (loading) {
+  const firstLoad = loading && visits.length === 0 && overdueStations.length === 0;
+  if (firstLoad && !search) {
     return (
       <div className="flex-1 flex items-center justify-center text-[13px] text-text-light">
         Loading…
@@ -930,8 +992,8 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
           {['all', 'mine'].map(s => (
             <button
               key={s}
-              onClick={() => { setScope(s); setStatusFilter('all'); setFamilyFilter('all'); setTechFilter(''); setStationFilter(''); }}
-              className="flex-1 py-2 text-[12px] font-semibold border-none bg-transparent"
+              onClick={() => { setScope(s); setStatusFilter('all'); setFamilyFilter('all'); setTechFilter(''); setSearch(''); }}
+              className="flex-1 py-2 text-[12px] font-medium border-none bg-transparent"
               style={{
                 fontSize: 12,
                 color: scope === s ? 'var(--color-navy)' : 'var(--color-text-light)',
@@ -949,7 +1011,7 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
         <div className="shrink-0 bg-white" style={{ borderBottom: '1px solid var(--color-border)' }}>
           {/* Status chips */}
           <div className="flex gap-1.5 px-4 pt-2.5 pb-1.5 overflow-x-auto">
-            {['all', 'draft', 'submitted', 'approved', 'flagged', 'overdue'].map(s => (
+            {STATUS_FILTERS.map(s => (
               <button
                 key={s}
                 onClick={() => setStatusFilter(s)}
@@ -957,13 +1019,14 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
                 style={{ height: 26, fontSize: 10, padding: '0 10px' }}
                 data-active={statusFilter === s ? 'true' : undefined}
               >
-                {s === 'all' ? 'All' : s.charAt(0).toUpperCase() + s.slice(1)}
+                {STATUS_FILTER_LABEL[s]}
               </button>
             ))}
           </div>
-          {/* Tech + station dropdowns */}
-          {!isOverdueMode && (
-            <div className="flex gap-2 px-4 pb-2.5 overflow-x-auto">
+          {/* Station search + technician */}
+          <div className="flex gap-2 px-4 pb-2.5">
+            <SearchBox value={search} onChange={setSearch} />
+            {!isOverdueMode && (
               <select
                 value={techFilter}
                 onChange={e => setTechFilter(e.target.value)}
@@ -975,23 +1038,15 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
                   <option key={t.id} value={t.id}>{t.full_name}</option>
                 ))}
               </select>
-              <select
-                value={stationFilter}
-                onChange={e => setStationFilter(e.target.value)}
-                className="text-[12px] h-8 px-2 rounded-lg border border-border bg-white text-text-med shrink-0"
-                style={{ fontSize: 12 }}
-              >
-                <option value="">All stations</option>
-                {stations.map(s => (
-                  <option key={s.id} value={s.id}>{s.display_name}</option>
-                ))}
-              </select>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       ) : (
-        /* Family filter chips — mine scope */
-        <div className="flex gap-1.5 px-4 py-2.5 shrink-0 bg-white overflow-x-auto" style={{ borderBottom: '1px solid var(--color-border)' }}>
+        /* My visits: station search, plus family chips when no stream is chosen */
+        <div className="shrink-0 bg-white" style={{ borderBottom: '1px solid var(--color-border)' }}>
+        <div className="px-4 pt-2.5 pb-2.5"><SearchBox value={search} onChange={setSearch} /></div>
+        {!streamFamily && (
+        <div className="flex gap-1.5 px-4 pb-2.5 overflow-x-auto">
           {['all', 'rainfall', 'groundwater', 'met'].map(f => {
             const cfg = f !== 'all' ? FAMILY_CONFIG[f] : null;
             return (
@@ -1009,6 +1064,8 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
             );
           })}
         </div>
+        )}
+        </div>
       )}
 
       {/* Content */}
@@ -1018,63 +1075,36 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
         {isOverdueMode && (
           filteredOverdue.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 pt-16 text-center">
-              <div className="text-[13px] font-semibold text-text-dark">All stations are current</div>
+              <div className="text-[13px] font-medium text-text-dark">All stations are current</div>
               <div className="text-[13px] text-text-light leading-relaxed">
                 No stations are overdue based on their configured visit frequency.
               </div>
             </div>
           ) : (
-            <div className="flex flex-col gap-3">
-              {filteredOverdue.map(station => {
-                return (
-                  <div
-                    key={station.id}
-                    className="bg-white rounded-2xl"
-                    style={{ border: '1px solid var(--color-border)', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}
-                  >
-                    <div className="px-4 py-3">
-                      <div className="flex items-start justify-between gap-2 mb-2">
-                        <div className="min-w-0">
-                          <div className="text-[12px] font-bold text-text-dark truncate">{station.display_name}</div>
-                          <div className="text-[10px] text-text-light mt-0.5">{station.region ?? 'No region'}</div>
-                        </div>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded" style={{
-                          fontSize: 10,
-                          background: 'var(--color-surface-dark)',
-                          color: 'var(--color-text-med)',
-                        }}>
-                          {FAMILY_CONFIG[station.data_family]?.label || station.data_family}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="text-[14px] font-bold leading-none text-text-dark">
-                            {station.days_since_visit ?? '∞'}
-                          </div>
-                          <div className="text-[10px] text-text-light mt-0.5">
-                            {daysSinceLabel(station.days_since_visit)}{' · '}threshold {station.visit_frequency_days}d
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          {station.assigned_technician_name && (
-                            <div className="text-[10px] text-text-light mb-1">
-                              {station.assigned_technician_name}
-                            </div>
-                          )}
-                          <button
-                            onClick={() => setAssignTarget(station)}
-                            className="font-semibold"
-                            style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
-                                     background: 'white', color: '#374151', border: '1px solid var(--color-border)' }}
-                          >
-                            {station.assigned_technician_id ? 'Reassign' : 'Assign'}
-                          </button>
-                        </div>
-                      </div>
+            <div className="compact-list">
+              {filteredOverdue.map(station => (
+                <div key={station.id} className="compact-row" style={{ cursor: 'default' }}>
+                  <div className="compact-date">
+                    <div className="text-[15px] text-text-dark tabular-nums leading-none">{station.days_since_visit ?? '—'}</div>
+                    <div className="text-[10px] text-text-light mt-0.5">{station.days_since_visit == null ? 'never' : 'days'}</div>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[13px] font-medium text-text-dark truncate">{station.display_name}</div>
+                    <div className="text-[11px] text-text-light truncate">
+                      {[FAMILY_CONFIG[station.data_family]?.label, station.region, `every ${station.visit_frequency_days}d`,
+                        station.assigned_technician_name ?? 'Not assigned'].filter(Boolean).join(' · ')}
                     </div>
                   </div>
-                );
-              })}
+                  <button
+                    onClick={() => setAssignTarget(station)}
+                    className="font-medium shrink-0"
+                    style={{ fontSize: 12, height: 30, padding: '0 10px', borderRadius: 8, lineHeight: 1,
+                             background: 'white', color: '#374151', border: '1px solid var(--color-border)' }}
+                  >
+                    {station.assigned_technician_id ? 'Reassign' : 'Assign'}
+                  </button>
+                </div>
+              ))}
             </div>
           )
         )}
@@ -1083,94 +1113,41 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns }) {
         {!isOverdueMode && (
           displayedVisits.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 pt-16 text-center">
-              <div className="text-[13px] font-semibold text-text-dark">
-                {scope === 'mine' && familyFilter === 'all' ? 'No submitted visits yet'
+              <div className="text-[13px] font-medium text-text-dark">
+                {query ? `No visits match "${query}"`
+                  : scope === 'mine' && familyFilter === 'all' ? 'No submitted visits yet'
                   : scope === 'mine' ? `No ${FAMILY_CONFIG[familyFilter]?.label} visits`
                   : 'No visits found'}
               </div>
               <div className="text-[13px] text-text-light leading-relaxed">
-                {scope === 'mine' && familyFilter === 'all'
+                {query ? 'Check the spelling, or clear the search.'
+                  : scope === 'mine' && familyFilter === 'all'
                   ? 'Completed visits will appear here once submitted.'
                   : scope === 'mine' ? 'Try switching the filter to All.'
                   : 'Try adjusting the filters above.'}
               </div>
             </div>
           ) : (
-            <div className="history-list flex flex-col gap-2">
-              {displayedVisits.map(v => {
-                const withinWindow = daysSince(v.visited_at) <= ADD_FILE_WINDOW_DAYS;
-                const hasError     = (v.file_error_count ?? 0) > 0;
-                const siteCondition = v.site_condition;
-                return (
-                  <button
-                    key={v.id}
-                    onClick={() => setSelectedId(v.id)}
-                    className="bg-white rounded-2xl text-left w-full transition-colors"
-                    style={{
-                      border:    `1.5px solid ${hasError ? '#FECACA' : 'var(--color-border)'}`,
-                      padding:   '12px 14px',
-                      boxShadow: '0 1px 3px rgba(13,27,46,0.04)',
-                    }}
-                  >
-                    {/* Top row */}
-                    <div className="flex items-start gap-2.5">
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[13px] font-semibold text-text-dark truncate">{v.station_display_name}</div>
-                        <div className="text-[11px] text-text-light mt-0.5">
-                          {fmtDate(v.visited_at)}
-                          {scope === 'all'
-                            ? ` · ${v.technician_name || 'Unknown'}`
-                            : ` · ${v.technician_name?.split(' ')[0]}`}
-                        </div>
-                      </div>
-                      {/* Right badges */}
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <StatusBadge status={v.status} />
-                        {siteCondition && (() => {
-                          const cs = CONDITION_STYLE[siteCondition.toLowerCase()] || {};
-                          return (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md"
-                              style={{ color: cs.color || '#2E7D32', background: cs.bg || '#E8F5E9' }}>
-                              {siteCondition}
-                            </span>
-                          );
-                        })()}
-                        {hasError && (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md text-error bg-error-light">
-                            ⚠ File error
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    {/* Bottom row */}
-                    <div className="flex items-center justify-between mt-2.5 pt-2" style={{ borderTop: '1px solid var(--color-surface-dark)' }}>
-                      <div className="flex gap-3">
-                        <span className="text-[11px] text-text-light">
-                          {v.file_count} {v.file_count === 1 ? 'file' : 'files'}
-                        </span>
-                        <span className="text-[11px] text-text-light">
-                          {v.reading_count} readings
-                        </span>
-                        {v.file_gap_count > 0 && (
-                          <span className="text-[11px]" style={{ color: '#E65100', fontWeight: 700 }}>
-                            {`${v.file_gap_count} gap${v.file_gap_count !== 1 ? 's' : ''}`}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {withinWindow && (
-                          <span className="text-[10px] font-semibold text-white px-2 py-0.5 rounded-md"
-                            style={{ background: '#3B7DD8' }}>
-                            + Add file
-                          </span>
-                        )}
-                        <span className="text-border text-[18px] leading-none">›</span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            <>
+              {monthGroups.map(g => (
+                <section key={g.key} className="mb-4">
+                  <h3 className="text-[12px] font-medium text-text-med mb-1.5 px-1">
+                    {g.label} <span className="text-text-light font-normal">· {g.visits.length} visit{g.visits.length !== 1 ? 's' : ''}</span>
+                  </h3>
+                  <div className="compact-list">
+                    {g.visits.map(v => (
+                      <VisitRow key={v.id} v={v} showWho={scope === 'all' && !techFilter} onOpen={() => setSelectedId(v.id)} />
+                    ))}
+                  </div>
+                </section>
+              ))}
+              {hasMore && (
+                <button onClick={loadMore} disabled={loadingMore}
+                  className="w-full h-10 rounded-xl border border-border bg-white text-[13px] font-medium text-text-med">
+                  {loadingMore ? 'Loading…' : 'Show older visits'}
+                </button>
+              )}
+            </>
           )
         )}
       </div>

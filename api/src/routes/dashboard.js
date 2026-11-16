@@ -1,15 +1,15 @@
 const express = require('express');
 const router  = express.Router();
 const db      = require('../db/queries');
-const { requireAuth, requireRole, ROLE_HIERARCHY } = require('../middleware/auth');
+const { requireAuth, requireRole, requireAdmin, ROLE_HIERARCHY } = require('../middleware/auth');
 
 router.use(requireAuth);
 
 // =============================================================
-// GET /api/dashboard/stations   (data_manager only)
-// All active stations with last visit date + days_since_visit.
+// GET /api/dashboard/stations   (admin only)
+// All active stations with last visit date + days_since_visit. Used by Analytics → Stations.
 // =============================================================
-router.get('/stations', requireRole('data_manager'), async (req, res, next) => {
+router.get('/stations', requireAdmin, async (req, res, next) => {
   try {
     const stations = await db.getAllStationsWithLastVisit();
     // Annotate days_since_visit server-side for consistency
@@ -39,8 +39,8 @@ router.get('/overdue', requireRole('technician_lead'), async (req, res, next) =>
   }
 });
 
-// GET /api/dashboard/visits/recent?limit=20
-router.get('/visits/recent', async (req, res, next) => {
+// GET /api/dashboard/visits/recent?limit=20   (leads and data managers: covers every technician's visits)
+router.get('/visits/recent', requireRole('technician_lead'), async (req, res, next) => {
   try {
     const limit = Math.min(parseInt(req.query.limit || '20', 10), 100);
     const visits = await db.getRecentVisitsAllStations(limit);

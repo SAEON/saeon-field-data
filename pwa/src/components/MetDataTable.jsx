@@ -167,16 +167,15 @@ export default function MetDataTable({ stationId }) {
             fontWeight: category === c.id ? 700 : 500,
             color: category === c.id ? 'var(--color-navy)' : 'var(--color-text-light)',
             background: 'transparent', border: 'none', cursor: 'pointer',
-            borderBottom: category === c.id ? '2px solid var(--color-navy)' : '2px solid transparent',
-          }}>{c.label}</button>
+            borderBottom: category === c.id ? '2px solid var(--color-navy)' : '2px solid transparent' }}>{c.label}</button>
         ))}
       </div>
 
       {/* Controls row */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 11, color: 'var(--color-text-light)', fontWeight: 600 }}>From</span>
+        <span style={{ fontSize: 11, color: 'var(--color-text-light)', fontWeight: 500 }}>From</span>
         <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={inputStyle} />
-        <span style={{ fontSize: 11, color: 'var(--color-text-light)', fontWeight: 600 }}>To</span>
+        <span style={{ fontSize: 11, color: 'var(--color-text-light)', fontWeight: 500 }}>To</span>
         <input type="date" value={to}   onChange={e => setTo(e.target.value)}   style={inputStyle} />
         <div style={{ display: 'flex', gap: 4, marginLeft: 4 }}>
           {RESOLUTIONS.map(r => pillBtn(resolution === r.id, () => { setResolution(r.id); setPage(1); }, r.label, r.id))}
@@ -279,10 +278,9 @@ export default function MetDataTable({ stationId }) {
           <button
             onClick={() => { setFrom('2000-01-01'); setTo(isoDate(new Date())); }}
             style={{
-              fontSize: 11, fontWeight: 700, padding: '5px 14px', borderRadius: 20,
+              fontSize: 11, fontWeight: 500, padding: '5px 14px', borderRadius: 20,
               border: '1.5px solid var(--color-navy)', background: 'white',
-              color: 'var(--color-navy)', cursor: 'pointer',
-            }}>
+              color: 'var(--color-navy)', cursor: 'pointer' }}>
             Show all time
           </button>
         </div>

@@ -3,8 +3,11 @@ import { useStations } from '../hooks/useStations.js';
 import { getMyVisitCount, getStationLoggerSnapshots } from '../services/api.js';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import ProfileButton from '../auth/ProfileSheet.jsx';
+import { useStream } from '../stream/StreamContext.jsx';
+import { stationStatus, isLate } from '../streams.js';
 
-const OVERDUE_DAYS = 30; // stations not visited in 30+ days are overdue
+// Overdue and due soon follow each station's own visit interval (shared rule in streams.js)
+const stationLate = s => isLate(stationStatus(s));
 
 function daysSince(isoDate) {
   if (!isoDate) return Infinity;
@@ -21,11 +24,11 @@ function lastVisitLabel(isoDate) {
   return `${Math.floor(days / 365)}y ago`;
 }
 
-function statusDotClass(isoDate) {
-  const days = daysSince(isoDate);
-  if (days === Infinity) return 'dot-never';
-  if (days <= 14)  return 'dot-ok';
-  if (days <= 30)  return 'dot-warning';
+function statusDotClass(station) {
+  const status = stationStatus(station);
+  if (status === 'Never visited') return 'dot-never';
+  if (status === 'Current')       return 'dot-ok';
+  if (status === 'Due soon')      return 'dot-warning';
   return 'dot-overdue';
 }
 
@@ -42,12 +45,15 @@ const FAMILY_LABELS = {
   overdue:     'Overdue',
 };
 
-export default function SelectStation({ onStartVisit, hasDraft, draftStation, onResumeDraft }) {
-  const { stations, loading } = useStations();
+export default function SelectStation({ onStartVisit, hasDraft, draftStation, onResumeDraft, initialSelectedId = null }) {
+  const { stations: allStations, loading } = useStations();
+  const { family, label: streamLabel } = useStream();
+  // Inside a stream, only that stream's stations
+  const stations = family ? allStations.filter(s => s.data_family === family) : allStations;
 
   const [query,           setQuery]           = useState('');
   const [filter,          setFilter]          = useState('all');
-  const [selectedId,      setSelectedId]      = useState(null);
+  const [selectedId,      setSelectedId]      = useState(initialSelectedId);
   const [myVisits,        setMyVisits]        = useState(null);
   const [loggerSnapshots, setLoggerSnapshots] = useState({});
 
@@ -66,7 +72,7 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
   useEffect(() => { loadCounts(); }, [loadCounts]);
   useOnReconnect(loadCounts);     // fill in again as soon as the connection is back
 
-  const overdueCount = stations.filter(s => daysSince(s.last_visited_at) >= OVERDUE_DAYS).length;
+  const overdueCount = stations.filter(stationLate).length;
 
   const filtered = stations
     .filter(s => {
@@ -74,7 +80,7 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
       const matchQ = s.display_name.toLowerCase().includes(q) ||
                      (s.region || '').toLowerCase().includes(q);
       const matchF = filter === 'all'      ? true :
-                     filter === 'overdue'  ? daysSince(s.last_visited_at) >= OVERDUE_DAYS :
+                     filter === 'overdue'  ? stationLate(s) :
                      s.data_family === filter;
       return matchQ && matchF;
     })
@@ -100,7 +106,15 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
           </div>
         </div>
 
-        <ProfileButton />
+        <div className="flex items-center gap-2 min-w-0">
+          {streamLabel && (
+            <span className="text-white text-[12px] font-medium px-2.5 py-1 rounded-full truncate"
+              style={{ background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.2)' }}>
+              {streamLabel}
+            </span>
+          )}
+          <ProfileButton />
+        </div>
       </header>
 
       {/* ── Summary strip ─────────────────────────────────────────── */}
@@ -126,7 +140,7 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
         <div className="px-4 pt-3 pb-1 shrink-0">
           <button onClick={onResumeDraft} className="resume-card">
             <div className="text-left">
-              <div className="text-[10px] font-semibold text-blue uppercase tracking-wide mb-0.5">
+              <div className="text-[10px] font-medium text-blue mb-0.5">
                 Draft in progress
               </div>
               <div className="text-[14px] font-bold text-text-dark leading-tight">
@@ -166,7 +180,7 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
 
       {/* ── Filter chips ──────────────────────────────────────────── */}
       <div className="flex items-center px-4 py-2 gap-1.5 overflow-x-auto shrink-0">
-        {['all', 'rainfall', 'groundwater', 'met', 'overdue'].map(f => (
+        {(family ? ['all', 'overdue'] : ['all', 'rainfall', 'groundwater', 'met', 'overdue']).map(f => (
           <button
             key={f}
             data-family={f}
@@ -213,17 +227,17 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
             style={{ padding: '8px 12px', gap: 10, borderRadius: 12 }}
           >
             <div className="flex-1 min-w-0">
-              <div className="font-semibold text-text-dark truncate flex items-center gap-1.5" style={{ fontSize: 12 }}>
+              <div className="font-medium text-text-dark truncate flex items-center gap-1.5" style={{ fontSize: 12 }}>
                 {s.display_name}
                 {s.data_family === 'groundwater' && (
-                  <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded"
+                  <span className="shrink-0 text-[9px] font-medium px-1.5 py-0.5 rounded"
                     style={{ background: 'var(--color-surface)', color: 'var(--color-text-light)', border: '1px solid var(--color-border)' }}>
                     {s.is_barologger ? 'Barologger' : 'Level logger'}
                   </span>
                 )}
               </div>
-              <div className={`text-[10px] mt-0.5 flex items-center gap-1 ${daysSince(s.last_visited_at) >= OVERDUE_DAYS ? 'text-warning' : 'text-text-light'}`}>
-                {daysSince(s.last_visited_at) >= OVERDUE_DAYS && <span>⚠</span>}
+              <div className={`text-[10px] mt-0.5 flex items-center gap-1 ${stationLate(s) ? 'text-warning' : 'text-text-light'}`}>
+                {stationLate(s) && <span>⚠</span>}
                 {s.region && <span>{s.region}</span>}
                 {s.region && <span>·</span>}
                 <span>Last: {lastVisitLabel(s.last_visited_at)}</span>
@@ -241,7 +255,7 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
             </div>
 
             <div className="flex flex-col items-center gap-1 shrink-0">
-              <div className={`status-dot ${statusDotClass(s.last_visited_at)}`} />
+              <div className={`status-dot ${statusDotClass(s)}`} />
               <span className={`${selectedId === s.id ? 'text-blue' : 'text-border'}`} style={{ fontSize: 14, lineHeight: 1 }}>›</span>
             </div>
           </div>

@@ -50,7 +50,7 @@ export default function ChangePasswordPage() {
             <circle cx="12" cy="16" r="1.5" fill="white" stroke="none" />
           </svg>
         </div>
-        <div style={{ fontSize: 19, fontWeight: 800, color: '#0D1B2E' }}>Set your password</div>
+        <div style={{ fontSize: 19, fontWeight: 700, color: '#0D1B2E' }}>Set your password</div>
         <div style={{ fontSize: 12, color: '#8A9BB0', marginTop: 6, maxWidth: 300 }}>
           Please choose a personal password before continuing.
         </div>
@@ -63,7 +63,7 @@ export default function ChangePasswordPage() {
       }}>
         <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4A5568', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#4A5568', marginBottom: 6 }}>
               New password
             </label>
             <input
@@ -75,7 +75,7 @@ export default function ChangePasswordPage() {
           </div>
 
           <div style={{ marginBottom: 22 }}>
-            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#4A5568', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#4A5568', marginBottom: 6 }}>
               Confirm password
             </label>
             <input
@@ -98,8 +98,7 @@ export default function ChangePasswordPage() {
               width: '100%', height: 46, borderRadius: 10,
               background: loading ? '#8A9BB0' : '#0D1B2E',
               border: 'none', color: '#fff', fontSize: 14, fontWeight: 700,
-              cursor: loading ? 'not-allowed' : 'pointer',
-            }}
+              cursor: loading ? 'not-allowed' : 'pointer' }}
           >
             {loading ? 'Saving…' : 'Set password'}
           </button>

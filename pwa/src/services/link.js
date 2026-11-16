@@ -4,6 +4,8 @@
 // the saved copies, nothing waits. A background check watches for the link to recover, and once it has
 // held up the app switches back and everything queued is sent. The user never has to do anything.
 
+import { track } from './telemetry.js';
+
 const BASE = import.meta.env.VITE_API_URL ?? '';
 
 const VERIFIED_MS      = 30 * 1000;   // a recent success counts as proof the link works
@@ -13,6 +15,7 @@ const RECOVER_NEEDS    = 2;           // …twice in a row
 const RECOVER_EVERY_MS = 10 * 1000;
 
 let down        = false;
+let downSince   = 0;
 let lastOk      = 0;
 let inflight    = null;
 let goodStreak  = 0;
@@ -42,6 +45,7 @@ export function noteSuccess() { lastOk = Date.now(); }
 
 // No usable answer: go offline and start watching for recovery
 export function noteFailure() {
+  if (!down) { downSince = Date.now(); track('link_down'); }
   down = true;
   goodStreak = 0;
   if (!recoverTimer) recoverTimer = setInterval(checkRecovery, RECOVER_EVERY_MS);
@@ -56,6 +60,7 @@ async function checkRecovery() {
 }
 
 function restore() {
+  track('link_restored', { down_s: Math.round((Date.now() - downSince) / 1000) });
   down = false;
   goodStreak = 0;
   lastOk = Date.now();

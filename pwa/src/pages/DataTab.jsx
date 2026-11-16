@@ -5,6 +5,8 @@ import RainfallDataTable from '../components/RainfallDataTable.jsx';
 import GroundwaterDataTable from '../components/GroundwaterDataTable.jsx';
 import MetDataTable from '../components/MetDataTable.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { useStream } from '../stream/StreamContext.jsx';
+import HeaderTitle from '../components/HeaderTitle.jsx';
 
 const FAMILIES = [
   { id: 'rainfall',    label: 'Rainfall'    },
@@ -29,8 +31,7 @@ function ErrorBanner({ errors, onToggle, expanded }) {
         style={{
           width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '10px 16px', background: 'transparent', border: 'none', cursor: 'pointer',
-          fontSize: 12, fontWeight: 600, color: '#E65100',
-        }}
+          fontSize: 12, fontWeight: 500, color: '#E65100' }}
       >
         <span>⚠ {errors.length} error{errors.length !== 1 ? 's' : ''} on this station</span>
         <span style={{ fontSize: 14 }}>{expanded ? '▾' : '▸'}</span>
@@ -66,7 +67,10 @@ export default function DataTab() {
   const auth = useAuth();
   const canReprocess = auth?.hasRole('technician_lead') ?? false;
 
-  const [family,         setFamily]         = useState('rainfall');
+  const { family: streamFamily } = useStream();
+  const [chosenFamily,   setFamily]         = useState('rainfall');
+  // Inside a stream the family is fixed by the stream
+  const family = streamFamily ?? chosenFamily;
   const [allStations,    setAllStations]    = useState([]);
   const [selected,       setSelected]       = useState(null);
   const [allErrors,      setAllErrors]      = useState([]);
@@ -92,29 +96,25 @@ export default function DataTab() {
     <div className="flex flex-col flex-1 overflow-hidden">
       <header className="bg-navy h-14 flex items-center px-4 sticky top-0 z-50 shrink-0">
         <div className="w-10" />
-        <div className="flex-1 text-center px-2">
-          <div className="text-white text-[17px] font-bold truncate leading-tight">Data</div>
-          {stationName && <div className="text-white text-[11px] opacity-60 leading-tight">{stationName}</div>}
-        </div>
+        <HeaderTitle title="Data" subtitle={stationName} />
         <ProfileButton />
       </header>
 
       <main className="flex-1 overflow-y-auto w-full max-w-[var(--max-width)] mx-auto">
 
-        {/* Family tabs */}
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
+        {/* Family tabs (only when no stream is chosen) */}
+        {!streamFamily && <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
           {FAMILIES.map(f => (
             <button key={f.id} onClick={() => { setFamily(f.id); setErrorsExpanded(false); }}
               style={{
                 flex: 1, padding: '10px 0', fontSize: 12, fontWeight: family === f.id ? 700 : 500,
                 color: family === f.id ? 'var(--color-navy)' : 'var(--color-text-light)',
                 background: 'transparent', border: 'none', cursor: 'pointer',
-                borderBottom: family === f.id ? '2px solid var(--color-navy)' : '2px solid transparent',
-              }}>
+                borderBottom: family === f.id ? '2px solid var(--color-navy)' : '2px solid transparent' }}>
               {f.label}
             </button>
           ))}
-        </div>
+        </div>}
 
         {stations.length === 0 && (
           <div style={{ textAlign: 'center', paddingTop: 48, fontSize: 13, color: 'var(--color-text-light)' }}>
@@ -126,7 +126,7 @@ export default function DataTab() {
           <>
             {/* Station selector */}
             <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--color-border)' }}>
-              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-light)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>Station</div>
+              <div style={{ fontSize: 10, fontWeight: 500, color: 'var(--color-text-light)', marginBottom: 6 }}>Station</div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {stations.map(s => (
                   <button key={s.id} onClick={() => { setSelected(s.id); setErrorsExpanded(false); }}

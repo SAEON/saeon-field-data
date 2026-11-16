@@ -46,6 +46,11 @@ router.get('/', async (req, res, next) => {
   try {
     const stationId   = req.query.station_id   ? parseInt(req.query.station_id,   10) : undefined;
     const status      = req.query.status       || undefined;
+    const stationQuery = (req.query.q || '').trim().slice(0, 100) || undefined;
+    const before      = req.query.before && !isNaN(Date.parse(req.query.before)) ? new Date(req.query.before) : undefined;
+    const needsAttention = req.query.attention === '1' || req.query.attention === 'true';
+    const limit       = req.query.limit ? parseInt(req.query.limit, 10) : undefined;
+    const family      = ['rainfall', 'met', 'groundwater'].includes(req.query.family) ? req.query.family : undefined;
     const callerLevel = ROLE_HIERARCHY[req.user.roles[0]] ?? 0;
     const isPriv      = callerLevel >= ROLE_HIERARCHY['technician_lead'];
 
@@ -56,7 +61,7 @@ router.get('/', async (req, res, next) => {
       technicianId = parseInt(req.query.technician_id, 10);  // leads/managers: opt-in filter
     }
 
-    const visits = await db.getAllVisits({ stationId, status, technicianId });
+    const visits = await db.getAllVisits({ stationId, status, technicianId, stationQuery, before, family, needsAttention, limit });
     res.json(visits);
   } catch (err) {
     next(err);
@@ -137,6 +142,8 @@ router.patch('/:id/followup-notes/:noteId', async (req, res, next) => {
 });
 
 // POST /api/visits/:id/status
+// Technicians may only submit their own draft (a repeat submit is accepted, so a queued retry is safe).
+// Any other status change (approve, flag, back to draft) is for leads and data managers.
 router.post('/:id/status', async (req, res, next) => {
   try {
     const id     = parseInt(req.params.id, 10);
@@ -151,12 +158,25 @@ router.post('/:id/status', async (req, res, next) => {
     if (!existing) return res.status(404).json({ error: 'Visit not found' });
 
     const isPriv = (ROLE_HIERARCHY[req.user.roles[0]] ?? 0) >= ROLE_HIERARCHY['technician_lead'];
-    if (!isPriv && existing.technician_id !== req.user.id) {
-      return res.status(403).json({ error: 'You can only update status on your own visits' });
+    if (!isPriv) {
+      if (existing.technician_id !== req.user.id) {
+        return res.status(403).json({ error: 'You can only update status on your own visits' });
+      }
+      if (status !== 'submitted') {
+        return res.status(403).json({ error: 'Only a lead or data manager can change a visit to this status' });
+      }
+      if (!['draft', 'pending', 'submitted'].includes(existing.status)) {
+        return res.status(403).json({ error: 'This visit has already been reviewed and can no longer be resubmitted' });
+      }
     }
 
     const visit = await db.updateVisitStatus(id, status);
     if (!visit) return res.status(404).json({ error: 'Visit not found' });
+
+    if (status !== 'submitted' && status !== existing.status) {
+      db.recordAudit({ actorId: req.user.id, action: 'visit.status', targetType: 'visit', targetId: id, requestId: req.id,
+        detail: { from: existing.status, to: status } });
+    }
 
     // When a rainfall visit is submitted, re-run rainfall processing async
     if (status === 'submitted') {
@@ -164,7 +184,7 @@ router.post('/:id/status', async (req, res, next) => {
       if (station?.data_family === 'rainfall') {
         setImmediate(() =>
           processRainfall(visit.station_id).catch(e =>
-            console.error(`Rainfall processing failed for station ${visit.station_id}:`, e.message)
+            log.error('Rainfall processing failed', { station_id: visit.station_id, err: e })
           )
         );
       }

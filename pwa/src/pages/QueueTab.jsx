@@ -100,7 +100,7 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
   if (!visitId) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center">
-        <div className="text-[15px] font-semibold text-text-dark">No active visit</div>
+        <div className="text-[15px] font-medium text-text-dark">No active visit</div>
         <div className="text-[13px] text-text-light leading-relaxed">
           Start a visit to see file upload progress here.
         </div>
@@ -111,7 +111,7 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
   if (files.length === 0 && pendingReadings.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center">
-        <div className="text-[15px] font-semibold text-text-dark">No uploads in progress</div>
+        <div className="text-[15px] font-medium text-text-dark">No uploads in progress</div>
         <div className="text-[13px] text-text-light leading-relaxed">
           Files and readings will appear here once you start uploading.
         </div>
@@ -141,7 +141,7 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
       >
         <span>{cfg.icon} Active visit — {station?.display_name || '…'}</span>
         {files.length > 0 && (
-          <span className="font-semibold">{parsedCount}/{files.length} files done</span>
+          <span className="font-medium">{parsedCount}/{files.length} files done</span>
         )}
       </div>
 
@@ -159,18 +159,18 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
               {/* Group header */}
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: stateStyle.color }}>
+                  <span className="text-[11px] font-medium" style={{ color: stateStyle.color }}>
                     {stateStyle.groupLabel}
                   </span>
                   <span
-                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
+                    className="text-[10px] font-medium px-1.5 py-0.5 rounded-full"
                     style={{ color: stateStyle.color, background: `${stateStyle.color}18` }}
                   >{groupFiles.length}</span>
                 </div>
                 {state === 'error' && canReparse && (
                   <button
                     onClick={() => groupFiles.forEach(f => retryFile(f.localId))}
-                    className="text-[11px] font-semibold text-blue bg-transparent border-none"
+                    className="text-[11px] font-medium text-blue bg-transparent border-none"
                   >Retry all →</button>
                 )}
               </div>
@@ -192,17 +192,17 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                     <div className="flex-1 px-3 py-2.5">
                       <div className="flex items-start gap-2">
                         <div className="flex-1 min-w-0">
-                          <div className="text-[12px] font-semibold text-text-dark truncate">{file.name}</div>
+                          <div className="text-[12px] font-medium text-text-dark truncate">{file.name}</div>
                           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                             <span
-                              className="text-[9px] font-bold px-1.5 py-0.5 rounded"
+                              className="text-[9px] font-medium px-1.5 py-0.5 rounded"
                               style={{ background: cfg.bg, color: cfg.color }}
                             >{cfg.icon} {cfg.label}</span>
                             {file.size && (
                               <span className="text-[10px] text-text-light">{formatBytes(file.size)}</span>
                             )}
                             {file.records != null && (
-                              <span className="text-[10px] font-semibold text-success">
+                              <span className="text-[10px] font-medium text-success">
                                 {Number(file.records).toLocaleString()} records
                               </span>
                             )}
@@ -217,7 +217,7 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                           )}
                           {state === 'parsed' && file.hasUnmappedColumns && (
                             <div
-                              className="text-[10px] font-semibold mt-1 rounded px-1.5 py-0.5"
+                              className="text-[10px] font-medium mt-1 rounded px-1.5 py-0.5"
                               style={{ background: '#FFF8E1', color: '#F57F17', border: '1px solid #F57F1733' }}
                             >
                               Unknown column names detected — your Data Manager needs to map them
@@ -257,17 +257,17 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
           <div className="mb-4">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold text-text-light uppercase tracking-wide">
+                <span className="text-[11px] font-medium text-text-light">
                   Waiting to sync
                 </span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-warning-light text-warning">
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-warning-light text-warning">
                   {pendingReadings.length} pending
                 </span>
               </div>
               {failedCount > 0 && (
                 <button
                   onClick={retryAllFailedReadings}
-                  className="text-[11px] font-semibold text-blue bg-transparent border-none"
+                  className="text-[11px] font-medium text-blue bg-transparent border-none"
                 >Retry all →</button>
               )}
             </div>
@@ -282,7 +282,7 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                     style={{ borderBottom: i < pendingReadings.length - 1 ? '1px solid var(--color-surface-dark)' : 'none' }}
                   >
                     <div className="flex-1 min-w-0">
-                      <div className="text-[12px] font-semibold text-text-dark">{opLabel(r)}</div>
+                      <div className="text-[12px] font-medium text-text-dark">{opLabel(r)}</div>
                       <div className="text-[11px] text-text-light mt-0.5">{opDetail(r)}</div>
                       {isFailed && (
                         <div className="text-[10px] text-error mt-0.5">
@@ -291,7 +291,7 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                       )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0 ml-3">
-                      <span className="text-[11px] font-semibold" style={{ color: isFailed ? '#B71C1C' : '#E65100' }}>
+                      <span className="text-[11px] font-medium" style={{ color: isFailed ? '#B71C1C' : '#E65100' }}>
                         {isFailed ? '⚠ Failed' : 'Queued'}
                       </span>
                       {isFailed && (

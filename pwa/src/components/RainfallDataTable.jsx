@@ -156,8 +156,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
             borderRadius: v.id === 'processed' ? '8px 0 0 8px' : '0 8px 8px 0',
             background: view === v.id ? 'var(--color-navy)' : 'white',
             color: view === v.id ? 'white' : 'var(--color-text-med)',
-            cursor: 'pointer', textAlign: 'center', fontSize: 12, fontWeight: 700,
-          }}>
+            cursor: 'pointer', textAlign: 'center', fontSize: 12, fontWeight: 700 }}>
             {v.label}
           </button>
         ))}
@@ -193,14 +192,14 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
             ? <span style={{ fontSize: 12, color: 'var(--color-text-med)' }}>
                 <span style={{ fontWeight: 700, color: '#1565C0' }}>{totalMm.toFixed(1)} mm</span>
                 {' · '}{data.length} periods
-                {totalFlagged > 0 && <span style={{ color: '#E65100', fontWeight: 600 }}> · {totalFlagged} flagged</span>}
+                {totalFlagged > 0 && <span style={{ color: '#E65100', fontWeight: 500 }}> · {totalFlagged} flagged</span>}
                 {flagFilter && <span style={{ color: 'var(--color-text-light)' }}> (showing {filtered.length})</span>}
               </span>
             : <span style={{ fontSize: 12, color: 'var(--color-text-light)' }}>No processed data</span>
           }
           {canReprocess && (
             <button onClick={handleReprocess} disabled={reprocessing || !stationId}
-              style={{ fontSize: 11, fontWeight: 600, padding: '4px 12px', borderRadius: 8, border: '1.5px solid #BDBDBD', background: '#E0E0E0', color: '#555', cursor: reprocessing ? 'default' : 'pointer', opacity: reprocessing ? 0.5 : 1 }}>
+              style={{ fontSize: 11, fontWeight: 500, padding: '4px 12px', borderRadius: 8, border: '1.5px solid #BDBDBD', background: '#E0E0E0', color: '#555', cursor: reprocessing ? 'default' : 'pointer', opacity: reprocessing ? 0.5 : 1 }}>
               {reprocessing ? 'Processing…' : 'Reprocess'}
             </button>
           )}
@@ -237,7 +236,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
                   <thead>
                     <tr style={{ background: 'var(--color-surface)', borderBottom: '2px solid var(--color-border)' }}>
                       {['Timestamp', 'mm / tip', 'QA flag', 'Flag reason'].map(h => (
-                        <th key={h} style={{ padding: '6px 10px', fontWeight: 700, fontSize: 11, color: 'var(--color-text-light)', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'left', whiteSpace: 'nowrap' }}>{h}</th>
+                        <th key={h} style={{ padding: '6px 10px', fontWeight: 500, fontSize: 11, color: 'var(--color-text-light)', textAlign: 'left', whiteSpace: 'nowrap' }}>{h}</th>
                       ))}
                     </tr>
                   </thead>
@@ -247,7 +246,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
                         <td style={{ padding: '5px 10px', whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: 11 }}>
                           {new Date(tip.measured_at).toLocaleString('en-ZA', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
                         </td>
-                        <td style={{ padding: '5px 10px', color: '#1565C0', fontWeight: 600 }}>{parseFloat(tip.value_numeric).toFixed(3)}</td>
+                        <td style={{ padding: '5px 10px', color: '#1565C0', fontWeight: 500 }}>{parseFloat(tip.value_numeric).toFixed(3)}</td>
                         <td style={{ padding: '5px 10px' }}><FlagCell value={tip.qa_flag} /></td>
                         <td style={{ padding: '5px 10px', color: 'var(--color-text-light)', fontSize: 11 }}>{tip.flag_reason || '—'}</td>
                       </tr>
@@ -278,7 +277,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
                       { label: 'Non-rainfall', align: 'right', title: 'Declared water entry' },
                       { label: '!',            align: 'center', title: 'Anomaly >10mm'  },
                     ].map(col => (
-                      <th key={col.label} title={col.title || ''} style={{ padding: '6px 10px', fontWeight: 700, fontSize: 11, color: 'var(--color-text-light)', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: col.align, whiteSpace: 'nowrap' }}>
+                      <th key={col.label} title={col.title || ''} style={{ padding: '6px 10px', fontWeight: 500, fontSize: 11, color: 'var(--color-text-light)', textAlign: col.align, whiteSpace: 'nowrap' }}>
                         {col.label}
                       </th>
                     ))}
@@ -288,14 +287,14 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
                   {paginated.map((row, i) => (
                     <tr key={row.period_start} style={{ borderBottom: '1px solid var(--color-surface-dark)', background: i % 2 === 0 ? 'white' : 'var(--color-surface)' }}>
                       <td style={{ padding: '5px 10px', color: 'var(--color-text-dark)', whiteSpace: 'nowrap' }}>{fmtPeriod(row.period_start, resolution)}</td>
-                      <td style={{ padding: '5px 10px', textAlign: 'right', fontWeight: 600, color: parseFloat(row.rain_mm) > 0 ? '#1565C0' : 'var(--color-text-light)' }}>{parseFloat(row.rain_mm).toFixed(3)}</td>
+                      <td style={{ padding: '5px 10px', textAlign: 'right', fontWeight: 500, color: parseFloat(row.rain_mm) > 0 ? '#1565C0' : 'var(--color-text-light)' }}>{parseFloat(row.rain_mm).toFixed(3)}</td>
                       <td style={{ padding: '5px 10px', textAlign: 'right', color: row.valid_tips === row.tip_count ? '#2E7D32' : 'var(--color-text-dark)' }}>{row.valid_tips}</td>
                       <td style={{ padding: '5px 10px', textAlign: 'right' }}><FlagCell value={row.double_tip_count} /></td>
                       <td style={{ padding: '5px 10px', textAlign: 'right' }}><FlagCell value={row.interfere_count} /></td>
                       <td style={{ padding: '5px 10px', textAlign: 'right' }}><FlagCell value={row.manual_tip_count} /></td>
                       <td style={{ padding: '5px 10px', textAlign: 'right' }}><FlagCell value={row.non_rainfall_count} /></td>
                       <td style={{ padding: '5px 10px', textAlign: 'center' }}>
-                        {row.has_anomaly && <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: '#FFF9C4', color: '#F57F17' }}>!</span>}
+                        {row.has_anomaly && <span style={{ fontSize: 10, fontWeight: 500, padding: '1px 5px', borderRadius: 4, background: '#FFF9C4', color: '#F57F17' }}>!</span>}
                       </td>
                     </tr>
                   ))}
@@ -318,7 +317,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
             <button
               onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={safePage === 1}
-              style={{ fontSize: 13, fontWeight: 600, padding: '3px 10px', borderRadius: 8, border: '1.5px solid var(--color-border)', background: 'white', color: safePage === 1 ? 'var(--color-text-light)' : 'var(--color-text-dark)', cursor: safePage === 1 ? 'default' : 'pointer' }}
+              style={{ fontSize: 13, fontWeight: 500, padding: '3px 10px', borderRadius: 8, border: '1.5px solid var(--color-border)', background: 'white', color: safePage === 1 ? 'var(--color-text-light)' : 'var(--color-text-dark)', cursor: safePage === 1 ? 'default' : 'pointer' }}
             >‹</button>
             <span style={{ fontSize: 11, color: 'var(--color-text-med)', padding: '0 4px', whiteSpace: 'nowrap' }}>
               {safePage} / {totalPages}
@@ -326,7 +325,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
             <button
               onClick={() => setPage(p => Math.min(totalPages, p + 1))}
               disabled={safePage === totalPages}
-              style={{ fontSize: 13, fontWeight: 600, padding: '3px 10px', borderRadius: 8, border: '1.5px solid var(--color-border)', background: 'white', color: safePage === totalPages ? 'var(--color-text-light)' : 'var(--color-text-dark)', cursor: safePage === totalPages ? 'default' : 'pointer' }}
+              style={{ fontSize: 13, fontWeight: 500, padding: '3px 10px', borderRadius: 8, border: '1.5px solid var(--color-border)', background: 'white', color: safePage === totalPages ? 'var(--color-text-light)' : 'var(--color-text-dark)', cursor: safePage === totalPages ? 'default' : 'pointer' }}
             >›</button>
           </div>
 
@@ -346,7 +345,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
         <>
           <div style={{ height: 8, background: 'var(--color-surface-dark)' }} />
           <div style={{ padding: '10px 16px' }}>
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--color-text-light)', marginBottom: 8 }}>
+            <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--color-text-light)', marginBottom: 8 }}>
               Data gaps
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -374,7 +373,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
                           {isManual ? 'Documented' : 'Missing data'}
                         </span>
                       </div>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: g.is_problem ? '#E65100' : 'var(--color-text-light)', whiteSpace: 'nowrap', marginLeft: 12 }}>
+                      <span style={{ fontSize: 11, fontWeight: 500, color: g.is_problem ? '#E65100' : 'var(--color-text-light)', whiteSpace: 'nowrap', marginLeft: 12 }}>
                         {g.gap_days} day{g.gap_days !== 1 ? 's' : ''}
                       </span>
                     </div>

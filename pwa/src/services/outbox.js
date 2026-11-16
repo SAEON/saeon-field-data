@@ -14,6 +14,7 @@
 import { getDB } from '../hooks/idb.js';
 import * as api from './api.js';
 import { isLocalVisit } from '../utils/visitId.js';
+import { track } from './telemetry.js';
 
 const STORE = 'outbox';
 
@@ -335,6 +336,8 @@ async function doFlush(force) {
       lastSyncedAt = new Date();
       try { localStorage.setItem(syncedKey(), lastSyncedAt.toISOString()); } catch { /* storage unavailable */ }
       syncedListeners.forEach(fn => fn({ op, result }));
+      const waitedS = Math.round((Date.now() - new Date(op.created_at).getTime()) / 1000);
+      if (waitedS > 30) track('op_synced', { type: op.type, waited_s: waitedS });
       fire({ phase: 'synced', op, result });
       // The visit now has a server id and its other ops were re-addressed: carry on with them right away
       if (op.type === 'visit_create') {
@@ -362,6 +365,7 @@ async function doFlush(force) {
       const message = String(err?.message || 'Rejected by server').slice(0, 300);
       await db.put(STORE, { ...op, attempts: (op.attempts ?? 0) + 1, status: 'failed', error: message });
       visitsWithFailures.add(op.visit_id);
+      track('op_failed', { type: op.type });
       fire({ phase: 'failed', op, error: message });
     }
   }

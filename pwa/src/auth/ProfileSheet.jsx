@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import FaqPage from '../pages/FaqPage.jsx';
+import UserManagement from '../pages/UserManagement.jsx';
+import { ProfileScreenContext } from './profileScreen.js';
 import { useAuth } from './AuthContext.jsx';
 import { initSettingsFlow, submitPasswordChange } from './kratos.js';
 import { acknowledgePasswordChange } from '../services/api.js';
@@ -40,7 +44,7 @@ function ChangePasswordSheet({ onClose }) {
     width: '100%', height: 40, borderRadius: 8, border: '1.5px solid #CBD5E0',
     padding: '0 12px', fontSize: 13, background: '#F7F8FA', outline: 'none', boxSizing: 'border-box',
   };
-  const labelStyle = { display: 'block', fontSize: 11, fontWeight: 600, color: '#4A5568', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '0.05em' };
+  const labelStyle = { display: 'block', fontSize: 11, fontWeight: 500, color: '#4A5568', marginBottom: 5 };
 
   return (
     <div style={{ padding: '0 16px 16px' }}>
@@ -48,7 +52,7 @@ function ChangePasswordSheet({ onClose }) {
       {done ? (
         <div style={{ padding: '12px 14px', background: '#F0FAF4', border: '1px solid rgba(39,174,96,0.3)', borderRadius: 10, fontSize: 13, color: '#1E7A44', fontWeight: 500 }}>
           ✓ Password updated successfully.
-          <button onClick={onClose} style={{ display: 'block', marginTop: 10, background: 'none', border: 'none', color: '#1E7A44', fontSize: 12, cursor: 'pointer', padding: 0, fontWeight: 600 }}>Close</button>
+          <button onClick={onClose} style={{ display: 'block', marginTop: 10, background: 'none', border: 'none', color: '#1E7A44', fontSize: 12, cursor: 'pointer', padding: 0, fontWeight: 500 }}>Close</button>
         </div>
       ) : (
         <form onSubmit={handleSubmit}>
@@ -69,7 +73,7 @@ function ChangePasswordSheet({ onClose }) {
           )}
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" onClick={onClose}
-              style={{ flex: 1, height: 38, borderRadius: 8, border: '1.5px solid #CBD5E0', background: 'white', fontSize: 13, fontWeight: 600, color: '#4A5568', cursor: 'pointer' }}>
+              style={{ flex: 1, height: 38, borderRadius: 8, border: '1.5px solid #CBD5E0', background: 'white', fontSize: 13, fontWeight: 500, color: '#4A5568', cursor: 'pointer' }}>
               Cancel
             </button>
             <button type="submit" disabled={loading}
@@ -83,7 +87,8 @@ function ChangePasswordSheet({ onClose }) {
   );
 }
 
-function ProfileDropdown({ onClose }) {
+function ProfileDropdown({ onClose, onHelp, onUsers }) {
+  const screen = useContext(ProfileScreenContext);
   const me = useAuth();
   const ref = useRef(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
@@ -133,6 +138,36 @@ function ProfileDropdown({ onClose }) {
         </div>
       </div>
 
+      {/* Manage users (admins only; the API enforces the same rule) */}
+      {me?.isAdmin && screen !== 'users' && (
+        <button
+          onClick={onUsers}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 8,
+            width: '100%', padding: '12px 16px',
+            background: 'none', border: 'none', borderBottom: '1px solid #e4e6ea',
+            textAlign: 'left', fontSize: 13, fontWeight: 500,
+            color: '#4A5568', cursor: 'pointer' }}
+        >
+          Manage users
+        </button>
+      )}
+
+      {/* Help and FAQ */}
+      {screen !== 'help' && (
+      <button
+        onClick={onHelp}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          width: '100%', padding: '12px 16px',
+          background: 'none', border: 'none', borderBottom: '1px solid #e4e6ea',
+          textAlign: 'left', fontSize: 13, fontWeight: 500,
+          color: '#4A5568', cursor: 'pointer' }}
+      >
+        Help and FAQ
+      </button>
+      )}
+
       {/* Change password */}
       {!showChangePassword ? (
         <button
@@ -141,11 +176,9 @@ function ProfileDropdown({ onClose }) {
             display: 'flex', alignItems: 'center', gap: 8,
             width: '100%', padding: '12px 16px',
             background: 'none', border: 'none', borderBottom: '1px solid #e4e6ea',
-            textAlign: 'left', fontSize: 13, fontWeight: 600,
-            color: '#4A5568', cursor: 'pointer',
-          }}
+            textAlign: 'left', fontSize: 13, fontWeight: 500,
+            color: '#4A5568', cursor: 'pointer' }}
         >
-          <span style={{ fontSize: 14 }}>🔑</span>
           Change password
         </button>
       ) : (
@@ -161,11 +194,9 @@ function ProfileDropdown({ onClose }) {
           display: 'flex', alignItems: 'center', gap: 8,
           width: '100%', padding: '12px 16px',
           background: 'none', border: 'none',
-          textAlign: 'left', fontSize: 13, fontWeight: 600,
-          color: '#c0392b', cursor: 'pointer',
-        }}
+          textAlign: 'left', fontSize: 13, fontWeight: 500,
+          color: '#c0392b', cursor: 'pointer' }}
       >
-        <span style={{ fontSize: 15 }}>⏻</span>
         Sign out
       </button>
     </div>
@@ -177,6 +208,8 @@ export default function ProfileButton() {
   const auth = useAuth();
   const initials = auth?.initials ?? '??';
   const [open, setOpen] = useState(false);
+  const [help, setHelp] = useState(false);
+  const [users, setUsers] = useState(false);
 
   return (
     <div style={{ position: 'relative', flexShrink: 0 }}>
@@ -190,13 +223,27 @@ export default function ProfileButton() {
           border: '1.5px solid rgba(255,255,255,0.35)',
           color: 'white', padding: '0 10px 0 10px',
           cursor: 'pointer', fontSize: 12, fontWeight: 700,
-          letterSpacing: '0.03em',
-        }}
+          letterSpacing: '0.03em' }}
       >
         {initials}
         <span style={{ fontSize: 8, opacity: 0.75, marginLeft: 1 }}>▾</span>
       </button>
-      {open && <ProfileDropdown onClose={() => setOpen(false)} />}
+      {open && <ProfileDropdown onClose={() => setOpen(false)}
+        onHelp={() => { setOpen(false); setHelp(true); }}
+        onUsers={() => { setOpen(false); setUsers(true); }} />}
+      {users && createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', flexDirection: 'column', background: 'var(--color-surface)' }}>
+          <ProfileScreenContext.Provider value="users"><UserManagement onBack={() => setUsers(false)} /></ProfileScreenContext.Provider>
+        </div>,
+        document.body,
+      )}
+      {/* The FAQ opens over the current screen, so an open visit is not interrupted */}
+      {help && createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, overflowY: 'auto', background: 'var(--color-surface)' }}>
+          <ProfileScreenContext.Provider value="help"><FaqPage onBack={() => setHelp(false)} /></ProfileScreenContext.Provider>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

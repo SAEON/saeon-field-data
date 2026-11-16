@@ -61,12 +61,26 @@ export function opDetail(op) {
   return '';
 }
 
+// Dates in readings (e.g. when the gauge was last checked) are stored as ISO text. Any value that looks
+// like one is shown in local time: "02 Sept 2026, 00:00", or "02 Sept 2026" when there is no time.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+function formatIfDate(text) {
+  if (typeof text !== 'string' || !ISO_DATE.test(text.trim())) return text;
+  const hasTime = text.length > 10;
+  const d = new Date(hasTime ? text : `${text}T00:00:00`);
+  if (isNaN(d)) return text;
+  return hasTime
+    ? d.toLocaleString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function readingValue(payload) {
   if (payload.value_numeric != null) {
     const meta = READING_META[payload.reading_type];
     const unit = payload.unit || meta?.unit || '';
     return unit ? `${payload.value_numeric} ${unit}` : String(payload.value_numeric);
   }
+  if (payload.value_text) return formatIfDate(payload.value_text);
   return payload.value_text || '—';
 }
 

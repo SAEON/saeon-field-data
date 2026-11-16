@@ -1,4 +1,5 @@
 const pool = require('./pool');
+const { log } = require('../middleware/logger');
 
 // =============================================================
 // STATIONS
@@ -272,12 +273,20 @@ async function updateVisitDetails(id, { visitedAt, notes }) {
   return result.rows[0] || null;
 }
 
-async function getAllVisits({ stationId, status, technicianId } = {}) {
+// stationQuery: part of a station name (History search); before: only visits earlier than this time
+// (History "Show older visits"). Results are newest first, at most `limit` (default 100, max 200).
+// needsAttention: only visits with a logger file that failed to read, has a data gap or has unrecognised columns
+async function getAllVisits({ stationId, status, technicianId, stationQuery, before, family, needsAttention, limit = 100 } = {}) {
   const params = [];
   const clauses = [];
   if (stationId)    { params.push(stationId);    clauses.push(`fv.station_id = $${params.length}`); }
   if (status)       { params.push(status);       clauses.push(`fv.status = $${params.length}`); }
   if (technicianId) { params.push(technicianId); clauses.push(`fv.technician_id = $${params.length}`); }
+  if (stationQuery) { params.push(`%${stationQuery.replace(/[\\%_]/g, '\\$&')}%`); clauses.push(`s.display_name ILIKE $${params.length}`); }
+  if (before)       { params.push(before);       clauses.push(`fv.visited_at < $${params.length}`); }
+  if (family)       { params.push(family);       clauses.push(`s.data_family = $${params.length}`); }
+  if (needsAttention) clauses.push(`EXISTS (SELECT 1 FROM uploaded_files uf WHERE uf.visit_id = fv.id
+     AND (uf.parse_status = 'error' OR uf.rainfall_status = 'error' OR uf.has_gap OR uf.has_unmapped_columns))`);
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const result = await pool.query(
     `SELECT fv.id, fv.visited_at, fv.submitted_at, fv.status, fv.notes,
@@ -288,6 +297,7 @@ async function getAllVisits({ stationId, status, technicianId } = {}) {
             (SELECT COUNT(*) FROM uploaded_files  uf WHERE uf.visit_id = fv.id)::int  AS file_count,
             (SELECT COUNT(*) FROM uploaded_files  uf WHERE uf.visit_id = fv.id AND uf.parse_status = 'error')::int AS file_error_count,
             (SELECT COUNT(*) FROM uploaded_files  uf WHERE uf.visit_id = fv.id AND uf.has_gap = true)::int         AS file_gap_count,
+            (SELECT COUNT(*) FROM uploaded_files  uf WHERE uf.visit_id = fv.id AND uf.has_unmapped_columns = true)::int AS file_unmapped_count,
             (SELECT COUNT(*) FROM manual_readings mr WHERE mr.visit_id = fv.id)::int  AS reading_count,
             (SELECT mr.value_text FROM manual_readings mr WHERE mr.visit_id = fv.id AND mr.reading_type = 'overall_site_condition' LIMIT 1) AS site_condition
      FROM   field_visits fv
@@ -296,7 +306,7 @@ async function getAllVisits({ stationId, status, technicianId } = {}) {
      LEFT JOIN users au ON au.id = fv.assigned_technician_id
      ${where}
      ORDER  BY fv.visited_at DESC
-     LIMIT  100`,
+     LIMIT  ${Math.min(Math.max(parseInt(limit, 10) || 100, 1), 200)}`,
     params
   );
   return result.rows;
@@ -449,6 +459,7 @@ async function updateFileParsed(id, { dateRangeStart, dateRangeEnd, recordCount,
     [id, dateRangeStart, dateRangeEnd, recordCount, streamName ?? null,
      loggerLabel ?? null, loggerSerial ?? null, loggerLaunchedAt ?? null, loggerDownloadedAt ?? null]
   );
+  await recordParseEvent(id, 'parsed', null);
   return result.rows[0] || null;
 }
 
@@ -461,7 +472,29 @@ async function updateFileParseError(id, errorMessage) {
      RETURNING *`,
     [id, errorMessage]
   );
+  await recordParseEvent(id, 'error', errorMessage);
   return result.rows[0] || null;
+}
+
+async function recordParseEvent(fileId, status, error) {
+  try {
+    await pool.query('INSERT INTO parse_events (file_id, status, error) VALUES ($1, $2, $3)', [fileId, status, error]);
+  } catch (err) {
+    log.warn('parse event record failed', { file_id: fileId, err });
+  }
+}
+
+async function recordAudit({ actorId, action, targetType, targetId, detail, requestId }) {
+  try {
+    await pool.query(
+      `INSERT INTO audit_events (actor_id, action, target_type, target_id, detail, request_id)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [actorId ?? null, action, targetType ?? null, targetId == null ? null : String(targetId),
+       detail ? JSON.stringify(detail) : null, requestId ?? null]
+    );
+  } catch (err) {
+    log.warn('audit record failed', { action, err });
+  }
 }
 
 async function getPriorCoverageEnd(stationId, streamName, excludeFileId, beforeDate) {
@@ -1157,13 +1190,32 @@ async function getAllUsers({ role } = {}) {
   const clauses = ['1=1'];
   if (role) { params.push(role); clauses.push(`role = $${params.length}`); }
   const result = await pool.query(
-    `SELECT id, email, full_name, display_name, initials, role, department, active, last_login, created_at
+    `SELECT id, email, full_name, display_name, initials, role, department, active, is_admin, last_login, created_at,
+            (auth_provider_id IS NOT NULL) AS linked
      FROM   users
      WHERE  ${clauses.join(' AND ')}
      ORDER  BY full_name`,
     params
   );
   return result.rows;
+}
+
+// Accounts not yet linked to a Kratos identity (e.g. created under the old Keycloak sign-in)
+async function getUnlinkedUsers() {
+  const result = await pool.query(
+    `SELECT id, email, full_name, role, active, auth_provider FROM users
+     WHERE auth_provider_id IS NULL ORDER BY active DESC, full_name`);
+  return result.rows;
+}
+
+// Link an account to its Kratos identity. Only an unlinked row is changed; the UNIQUE index on
+// auth_provider_id refuses an identity that already belongs to another account (error 23505).
+async function linkUserToKratos(id, identityId) {
+  const result = await pool.query(
+    `UPDATE users SET auth_provider = 'kratos', auth_provider_id = $2
+     WHERE id = $1 AND auth_provider_id IS NULL RETURNING id, email, auth_provider_id`,
+    [id, identityId]);
+  return result.rows[0] || null;
 }
 
 async function createUser({ email, fullName, initials, role, department, authProviderId }) {
@@ -1180,17 +1232,29 @@ async function clearPasswordChangeRequired(id) {
   await pool.query('UPDATE users SET password_change_required = false WHERE id = $1', [id]);
 }
 
-async function updateUser(id, { role, active, department }) {
+async function setPasswordChangeRequired(id) {
+  await pool.query('UPDATE users SET password_change_required = true WHERE id = $1', [id]);
+}
+
+async function countOtherAdmins(id) {
+  const r = await pool.query('SELECT COUNT(*)::int AS n FROM users WHERE is_admin AND active AND id <> $1', [id]);
+  return r.rows[0].n;
+}
+
+async function updateUser(id, { role, active, department, isAdmin }) {
   const sets = [];
   const vals = [id];
   let i = 2;
   if (role       !== undefined) { sets.push(`role = $${i++}`);       vals.push(role); }
+  // Admin privileges only exist on data managers: leaving that role drops them
+  if (isAdmin    !== undefined) { sets.push(`is_admin = $${i++}`);   vals.push(isAdmin); }
+  else if (role !== undefined && role !== 'data_manager') { sets.push('is_admin = false'); }
   if (active     !== undefined) { sets.push(`active = $${i++}`);     vals.push(active); }
   if (department !== undefined) { sets.push(`department = $${i++}`); vals.push(department); }
   if (!sets.length) return null;
   const result = await pool.query(
     `UPDATE users SET ${sets.join(', ')} WHERE id = $1
-     RETURNING id, email, full_name, display_name, initials, role, department, active`,
+     RETURNING id, email, full_name, display_name, initials, role, department, active, is_admin`,
     vals
   );
   return result.rows[0] || null;
@@ -1305,6 +1369,7 @@ async function getFilesWithParseErrors({ technicianId } = {}) {
     `SELECT uf.id, uf.original_name, uf.parse_error, uf.rainfall_error, uf.uploaded_at,
             s.id           AS station_id,
             s.display_name AS station_name,
+            s.data_family,
             u.full_name    AS technician_name,
             CASE WHEN uf.parse_status = 'error' THEN 'parse' ELSE 'rainfall' END AS error_type
      FROM   uploaded_files uf
@@ -1786,7 +1851,8 @@ async function getCurrentOffsetsForStation(stationId) {
 
 // Sensors worth a second look: out of tolerance at the last N checks in a row (N from the sensor type's
 // review_rules, default 2), or marked for replacement / factory calibration at the latest check.
-async function getCalibrationReview(stationId) {
+// stationId null = every active station (network-wide, for the Home page).
+async function getCalibrationReview(stationId = null) {
   const result = await pool.query(`
     WITH ranked AS (
       SELECT cc.station_sensor_id, cc.parameter, cc.within_tolerance, cc.action_taken, cc.calibration_date,
@@ -1794,15 +1860,17 @@ async function getCalibrationReview(stationId) {
                                 ORDER BY COALESCE(cc.performed_at, cc.created_at) DESC, cc.id DESC) AS rn
       FROM   calibration_checks cc
       JOIN   station_sensors ss ON ss.id = cc.station_sensor_id
-      WHERE  ss.station_id = $1 AND ss.effective_to IS NULL
+      WHERE  ($1::int IS NULL OR ss.station_id = $1) AND ss.effective_to IS NULL
     )
     SELECT r.station_sensor_id, r.parameter, r.within_tolerance, r.action_taken, r.calibration_date, r.rn,
            mit.label AS sensor_label, ss.serial_no, ss.asset_no, ss.position_label,
+           st.id AS station_id, st.display_name AS station_name,
            COALESCE((mit.review_rules->>'consecutive_fails')::int, 2) AS needed
     FROM   ranked r
     JOIN   station_sensors ss       ON ss.id  = r.station_sensor_id
     JOIN   met_instrument_types mit ON mit.id = ss.instrument_type_id
-    WHERE  r.rn <= 10
+    JOIN   stations st              ON st.id  = ss.station_id
+    WHERE  r.rn <= 10 AND st.active
     ORDER  BY r.station_sensor_id, r.parameter, r.rn
   `, [stationId]);
 
@@ -1827,6 +1895,7 @@ async function getCalibrationReview(stationId) {
         station_sensor_id: latest.station_sensor_id, parameter: latest.parameter, reason,
         sensor_label: latest.sensor_label, serial_no: latest.serial_no, asset_no: latest.asset_no,
         position_label: latest.position_label, last_check: latest.calibration_date,
+        station_id: latest.station_id, station_name: latest.station_name,
       });
     }
   }
@@ -2107,6 +2176,8 @@ module.exports = {
   createUploadedFile,
   updateFileParsed,
   updateFileParseError,
+  recordAudit,
+  countOtherAdmins,
   resetFileToPending,
   getPriorCoverageEnd,
   markFileGap,
@@ -2151,6 +2222,9 @@ module.exports = {
   createUser,
   updateUser,
   clearPasswordChangeRequired,
+  getUnlinkedUsers,
+  linkUserToKratos,
+  setPasswordChangeRequired,
   // Groundwater processing
   getRawGroundwaterForStation,
   getBaroSeriesForStation,

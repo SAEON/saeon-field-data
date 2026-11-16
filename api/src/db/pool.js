@@ -1,4 +1,5 @@
 const { Pool } = require('pg');
+const { log } = require('../middleware/logger');
 require('dotenv').config({ path: require('path').resolve(__dirname, '../../../.env') });
 
 const pool = new Pool({
@@ -12,7 +13,7 @@ const pool = new Pool({
 // Without this handler, a failed DB connection emits an unhandled 'error' event
 // that crashes the Node process silently (no stderr output).
 pool.on('error', (err) => {
-  console.error('pg pool error:', err.message);
+  log.error('pg pool error', { err });
 });
 
 module.exports = pool;

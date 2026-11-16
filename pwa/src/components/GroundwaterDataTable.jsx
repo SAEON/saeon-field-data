@@ -83,9 +83,9 @@ export default function GroundwaterDataTable({ stationId }) {
 
       {/* Date range */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 11, color: 'var(--color-text-light)', fontWeight: 600 }}>From</span>
+        <span style={{ fontSize: 11, color: 'var(--color-text-light)', fontWeight: 500 }}>From</span>
         <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={inputStyle} />
-        <span style={{ fontSize: 11, color: 'var(--color-text-light)', fontWeight: 600 }}>To</span>
+        <span style={{ fontSize: 11, color: 'var(--color-text-light)', fontWeight: 500 }}>To</span>
         <input type="date" value={to}   onChange={e => setTo(e.target.value)}   style={inputStyle} />
         {fetching && <span style={{ fontSize: 11, color: 'var(--color-text-light)' }}>Loading…</span>}
       </div>
@@ -145,7 +145,7 @@ export default function GroundwaterDataTable({ stationId }) {
               </span>
             )}
             {withComp.length === 0 && withRaw.length > 0 && (
-              <span style={{ fontSize: 10, color: '#9333ea', fontWeight: 600 }}>uncompensated — no barologger data</span>
+              <span style={{ fontSize: 10, color: '#9333ea', fontWeight: 500 }}>uncompensated — no barologger data</span>
             )}
             {withTemp.length > 0 && (() => {
               const minT = Math.min(...withTemp.map(r => r.temp_c));
@@ -158,11 +158,10 @@ export default function GroundwaterDataTable({ stationId }) {
             })()}
             {outliers.length > 0 && (
               <button onClick={() => { setOutlierOnly(v => !v); setPage(1); }} style={{
-                fontSize: 11, fontWeight: 600, cursor: 'pointer', border: 'none',
+                fontSize: 11, fontWeight: 500, cursor: 'pointer', border: 'none',
                 padding: '2px 8px', borderRadius: 20,
                 background: outlierOnly ? '#E65100' : '#FFF3E0',
-                color: outlierOnly ? 'white' : '#E65100',
-              }}>
+                color: outlierOnly ? 'white' : '#E65100' }}>
                 ⚠ {outliers.length} outlier{outliers.length !== 1 ? 's' : ''} flagged
               </button>
             )}
@@ -186,7 +185,7 @@ export default function GroundwaterDataTable({ stationId }) {
       {/* Column guide (tap-friendly; header tooltips don't work on touch) */}
       {!fetching && data.length > 0 && mode === 'level' && (
         <details style={{ fontSize: 11, color: 'var(--color-text-light)' }}>
-          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>What do these columns mean?</summary>
+          <summary style={{ cursor: 'pointer', fontWeight: 500 }}>What do these columns mean?</summary>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
             {levelCols.map(c => (
               <div key={c.key}>
@@ -267,10 +266,9 @@ export default function GroundwaterDataTable({ stationId }) {
           <button
             onClick={() => { setFrom('2000-01-01'); setTo(isoDate(new Date())); }}
             style={{
-              fontSize: 11, fontWeight: 700, padding: '5px 14px', borderRadius: 20,
+              fontSize: 11, fontWeight: 500, padding: '5px 14px', borderRadius: 20,
               border: '1.5px solid var(--color-navy)', background: 'white',
-              color: 'var(--color-navy)', cursor: 'pointer',
-            }}>
+              color: 'var(--color-navy)', cursor: 'pointer' }}>
             Show all time
           </button>
         </div>

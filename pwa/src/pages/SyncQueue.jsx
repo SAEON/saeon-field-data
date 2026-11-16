@@ -17,9 +17,8 @@ function formatSynced(d) {
 }
 
 const btn = {
-  fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1, fontWeight: 600,
-  background: 'white', color: '#374151', border: '1px solid var(--color-border)', cursor: 'pointer',
-};
+  fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1, fontWeight: 500,
+  background: 'white', color: '#374151', border: '1px solid var(--color-border)', cursor: 'pointer' };
 
 export default function SyncQueue() {
   const status = useOutboxStatus();
@@ -65,7 +64,7 @@ export default function SyncQueue() {
       <main className="flex-1 overflow-y-auto w-full max-w-[var(--max-width)] mx-auto p-4">
         {ops.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-2 text-center px-8">
-            <div className="text-[13px] font-semibold text-text-dark">Everything is synced</div>
+            <div className="text-[13px] font-medium text-text-dark">Everything is synced</div>
             <div className="text-[12px] text-text-light">
               Changes saved while offline appear here until they reach the server.
               {status.lastSyncedAt && ` Last synced ${formatSynced(status.lastSyncedAt)}.`}
@@ -96,7 +95,7 @@ export default function SyncQueue() {
                     style={{ borderBottom: isOpen ? '1px solid var(--color-surface-dark)' : 'none' }}
                   >
                     <span className="text-[12px] font-bold text-text-dark truncate">{visits[visitId] || `Visit #${visitId}`}</span>
-                    <span className="flex items-center gap-2 shrink-0 text-[11px] font-semibold"
+                    <span className="flex items-center gap-2 shrink-0 text-[11px] font-medium"
                       style={{ color: failedHere > 0 ? '#B71C1C' : 'var(--color-text-light)' }}>
                       {summary}
                       <span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
@@ -108,13 +107,13 @@ export default function SyncQueue() {
                       <div key={op.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5"
                         style={{ borderBottom: i < list.length - 1 ? '1px solid var(--color-surface-dark)' : 'none' }}>
                         <div className="min-w-0">
-                          <div className="text-[12px] font-semibold text-text-dark truncate">{opLabel(op)}</div>
+                          <div className="text-[12px] font-medium text-text-dark truncate">{opLabel(op)}</div>
                           {opDetail(op) && <div className="text-[11px] text-text-light truncate">{opDetail(op)}</div>}
                           {isFailed && <div className="text-[10px] text-error mt-0.5">{op.error || 'The server rejected this change'}</div>}
                           {!isFailed && op.error && <div className="text-[10px] text-warning mt-0.5">{op.error}</div>}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[11px] font-semibold" style={{ color: isFailed ? '#B71C1C' : '#E65100' }}>
+                          <span className="text-[11px] font-medium" style={{ color: isFailed ? '#B71C1C' : '#E65100' }}>
                             {isFailed ? 'Failed' : 'Queued'}
                           </span>
                           {isFailed && (

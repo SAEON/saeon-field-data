@@ -52,7 +52,10 @@ async function request(path, options = {}) {
     }
     if (!res.ok) {
       const body = await res.text();
-      const httpErr = new Error(body || `HTTP ${res.status}`);
+      // The API answers errors as {"error": "..."}: use that sentence as the message
+      let message = body;
+      try { const parsed = JSON.parse(body); if (typeof parsed?.error === 'string') message = parsed.error; } catch { /* plain text */ }
+      const httpErr = new Error(message || `HTTP ${res.status}`);
       httpErr.status = res.status;
       throw httpErr;
     }
@@ -124,11 +127,16 @@ export function getMyVisitCount() {
   return cachedGet('visits:count', async () => (await request('/api/visits')).length);
 }
 
-export function getVisits({ status, technician_id, station_id } = {}) {
+export function getVisits({ status, technician_id, station_id, q, before, limit, family, attention } = {}) {
   const params = new URLSearchParams();
   if (status)       params.set('status', status);
   if (technician_id) params.set('technician_id', technician_id);
   if (station_id)   params.set('station_id', station_id);
+  if (q)            params.set('q', q);
+  if (before)       params.set('before', before);
+  if (limit)        params.set('limit', limit);
+  if (family)       params.set('family', family);
+  if (attention)    params.set('attention', '1');
   const qs = params.toString() ? `?${params}` : '';
   return request(`/api/visits${qs}`);
 }
@@ -270,12 +278,17 @@ export function createUser({ email, full_name, role, department, password }) {
   });
 }
 
-export function updateUser(userId, { role, active, department }) {
+export function updateUser(userId, { role, active, department, is_admin }) {
   return request(`/api/users/${userId}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role, active, department }),
+    body: JSON.stringify({ role, active, department, is_admin }),
   });
+}
+
+// Admin only: gives a user who forgot their password a temporary one (returned once)
+export function resetUserPassword(userId) {
+  return request(`/api/users/${userId}/reset-password`, { method: 'POST' });
 }
 
 export function acknowledgePasswordChange() {
@@ -429,6 +442,11 @@ export function getCalibrationReview(stationId) {
   return request(`/api/stations/${stationId}/calibration-review`);
 }
 
+// Admin only: sensors flagged for calibration review across every station
+export function getNetworkCalibrationReview() {
+  return request('/api/met/calibration-review');
+}
+
 export function getCalibrationChecks(visitId) {
   if (isLocalVisit(visitId)) return Promise.resolve([]);
   return cachedGet(`visit:${visitId}:calibration-checks`, () => request(`/api/visits/${visitId}/calibration-checks`));
@@ -539,4 +557,14 @@ export function reassignColumnMapping(id, phenomenonId) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ phenomenon_id: phenomenonId }),
   });
+}
+
+// ── Analytics (data manager) ───────────────────────────────────────────────
+
+export function getAnalytics(section, days = 30) {
+  return request(`/api/analytics/${section}?days=${days}`);
+}
+
+export function getAnalyticsAudit(limit = 100) {
+  return request(`/api/analytics/audit?limit=${limit}`);
 }

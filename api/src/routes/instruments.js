@@ -2,6 +2,7 @@ const express = require('express');
 const router  = express.Router();
 const db      = require('../db/queries');
 const { requireAuth } = require('../middleware/auth');
+const { log } = require('../middleware/logger');
 const { processRainfall } = require('../processors/rainfall');
 
 router.use(requireAuth);
@@ -71,7 +72,7 @@ router.post('/:id/instruments', async (req, res, next) => {
     if (station.data_family === 'rainfall' && instrument_type === 'raingauge') {
       setImmediate(() =>
         processRainfall(stationId).catch(e =>
-          console.error(`Rainfall reprocess failed for station ${stationId}:`, e.message)
+          log.error('Rainfall reprocess failed', { station_id: stationId, err: e })
         )
       );
     }

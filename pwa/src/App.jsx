@@ -21,7 +21,11 @@ import QueueTab       from './pages/QueueTab.jsx';
 import HistoryTab     from './pages/HistoryTab.jsx';
 import DataTab from './pages/DataTab.jsx';
 import LeadDashboard    from './pages/LeadDashboard.jsx';
+import { track } from './services/telemetry.js';
 import ManagerDashboard, { ErrorsTab } from './pages/ManagerDashboard.jsx';
+import StreamPicker from './pages/StreamPicker.jsx';
+import HeaderTitle from './components/HeaderTitle.jsx';
+import { StreamProvider, useStream } from './stream/StreamContext.jsx';
 
 function isStandaloneDisplayMode() {
   return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -37,6 +41,17 @@ const TABS = [
   { id: 'errors',   icon: '⚠', label: 'Errors'   },
 ];
 
+// "Home" nav button: back to the home page, where the monitoring stream is chosen
+export function HomeNavButton() {
+  const { openPicker } = useStream();
+  return (
+    <button onClick={openPicker} className="tab-btn" title="Home: choose a monitoring stream">
+      <span className="tab-icon">⌂</span>
+      <span>Home</span>
+    </button>
+  );
+}
+
 function BottomNav({ activeTab, setActiveTab, visitBadge, queueBadge, queueErrors, tabs = TABS, embedded = false }) {
   return (
     <nav className={`bottom-tab-bar shrink-0${embedded ? ' bottom-tab-bar--embedded' : ''}`}>
@@ -48,6 +63,7 @@ function BottomNav({ activeTab, setActiveTab, visitBadge, queueBadge, queueError
           <div style={{ fontSize: '10px', color: 'var(--color-text-light)' }}>Field Data System</div>
         </div>
       </div>
+      {!embedded && <HomeNavButton />}
       {tabs.map(tab => {
         const badge    = tab.id === 'visit' ? visitBadge : tab.id === 'queue' ? queueBadge : 0;
         const hasError = tab.id === 'queue' && queueErrors > 0;
@@ -76,7 +92,7 @@ function BottomNav({ activeTab, setActiveTab, visitBadge, queueBadge, queueError
 }
 
 // ── App Bar ────────────────────────────────────────────────────────────────
-function AppBar({ title, subtitle, onAbandon }) {
+function AppBar({ title, subtitle, onAbandon, streamScoped = true }) {
   return (
     <header className="bg-navy h-14 flex items-center px-4 sticky top-0 z-50 shrink-0">
       <div className="w-10">
@@ -90,20 +106,14 @@ function AppBar({ title, subtitle, onAbandon }) {
               color: 'white',
               fontSize: 15,
               fontWeight: 700,
-              lineHeight: 1,
-            }}
+              lineHeight: 1 }}
             title="Cancel this draft visit"
           >
             ✕
           </button>
         )}
       </div>
-      <div className="flex-1 text-center px-2">
-        <div className="text-white text-[17px] font-bold truncate leading-tight">{title}</div>
-        {subtitle && (
-          <div className="text-white text-[11px] opacity-60 leading-tight">{subtitle}</div>
-        )}
-      </div>
+      <HeaderTitle title={title} subtitle={subtitle} streamScoped={streamScoped} />
       <ProfileButton />
     </header>
   );
@@ -148,13 +158,13 @@ function DiscardSheet({ stationName, onKeep, onDiscard }) {
         <div className="flex gap-2.5">
           <button
             onClick={onKeep}
-            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold"
+            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium"
           >
             Keep draft
           </button>
           <button
             onClick={onDiscard}
-            className="flex-1 h-12 border-none rounded-xl text-white text-sm font-semibold"
+            className="flex-1 h-12 border-none rounded-xl text-white text-sm font-medium"
             style={{ background: 'var(--color-error)' }}
           >
             Discard &amp; start new
@@ -180,14 +190,14 @@ function AbandonSheet({ stationName, onKeep, onConfirm, abandoning }) {
           <button
             onClick={onKeep}
             disabled={abandoning}
-            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold"
+            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium"
           >
             Keep draft
           </button>
           <button
             onClick={onConfirm}
             disabled={abandoning}
-            className="flex-1 h-12 border-none rounded-xl text-white text-sm font-semibold"
+            className="flex-1 h-12 border-none rounded-xl text-white text-sm font-medium"
             style={{ background: 'var(--color-error)' }}
           >
             {abandoning ? 'Cancelling…' : 'Cancel visit'}
@@ -261,14 +271,14 @@ function SubmitSheet({ draftVisit, visitFiles, hasReadings, routine = true, onKe
           <button
             onClick={onKeep}
             disabled={submitting}
-            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold"
+            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium"
           >
             Not yet
           </button>
           <button
             onClick={onConfirm}
             disabled={submitting}
-            className="flex-1 h-12 border-none rounded-xl bg-navy text-white text-sm font-semibold"
+            className="flex-1 h-12 border-none rounded-xl bg-navy text-white text-sm font-medium"
           >
             {submitting ? 'Submitting…' : (missingFiles || missingReadings) ? 'Submit anyway' : 'Submit visit'}
           </button>
@@ -304,7 +314,9 @@ async function reconcileFiles(visitId, list) {
 // ── Field PWA (shared by technicians, leads, and managers) ────────────────
 export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDetected, onLanding }) {
   const auth = useAuth();
-  const [activeTab,    setActiveTab]    = useState('stations');
+  const { landing } = useStream();
+  // An open draft switches to the visit by itself once it has loaded
+  const [activeTab,    setActiveTab]    = useState(landing?.tab === 'queue' || landing?.tab === 'history' ? landing.tab : 'stations');
   const [visitSection, setVisitSection] = useState('details');
   const [draftVisit,   setDraftVisit]   = useState(null);   // { visitId, station }
   const [visitFiles,   setVisitFiles]   = useState([]);
@@ -523,6 +535,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       setPendingSubmit(false);
       await saveDraft({ visitId, station, formState: null, files: [], user_id: auth?.id ?? null, pendingCreate: startedOffline, purposes: [], sensorScope: initialScope() });
       if (startedOffline) {
+        track('offline_start');
         await enqueueOp('visit_create', visitId, { station_id: station.id, station_name: station.display_name, visited_at: startedAt, client_ref: clientRef });
         showNotice('Visit started on this device — it registers with the server when signal returns.', { ms: 8000 });
       } else {
@@ -706,7 +719,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
         >
           <button
             onClick={onExit}
-            className="text-[12px] font-semibold bg-transparent border-none"
+            className="text-[12px] font-medium bg-transparent border-none"
             style={{ color: '#1565C0', cursor: 'pointer', padding: 0 }}
           >
             ← Back to dashboard
@@ -743,7 +756,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
         >
           <div className="max-w-[var(--max-width)] mx-auto flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-[12px] font-semibold text-blue-dark">Install SAEON FDS</div>
+              <div className="text-[12px] font-medium text-blue-dark">Install SAEON FDS</div>
               <div className="text-[11px] text-text-light">
                 Add the app to this device for faster launch and a full-screen field workflow.
               </div>
@@ -751,13 +764,13 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
             <div className="flex items-center gap-2 shrink-0">
               <button
                 onClick={() => setInstallDismissed(true)}
-                className="h-9 px-3 rounded-lg border border-border bg-white text-text-med text-[12px] font-semibold"
+                className="h-9 px-3 rounded-lg border border-border bg-white text-text-med text-[12px] font-medium"
               >
                 Later
               </button>
               <button
                 onClick={handleInstallApp}
-                className="h-9 px-3 rounded-lg border-none bg-navy text-white text-[12px] font-semibold"
+                className="h-9 px-3 rounded-lg border-none bg-navy text-white text-[12px] font-medium"
               >
                 Install
               </button>
@@ -773,6 +786,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
           hasDraft={!!draftVisit}
           draftStation={draftVisit?.station}
           onResumeDraft={() => setActiveTab('visit')}
+          initialSelectedId={landing?.stationId ?? null}
         />
       )}
 
@@ -856,7 +870,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8 text-center">
               <div className="text-[40px]">☐</div>
-              <div className="text-[15px] font-semibold text-text-dark">No active visit</div>
+              <div className="text-[15px] font-medium text-text-dark">No active visit</div>
               <div className="text-[13px] text-text-light leading-relaxed">
                 Go to Stations, select a station, and tap "Start visit" to begin.
               </div>
@@ -871,7 +885,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       {/* ── Queue tab ───────────────────────────────────────────────── */}
       {activeTab === 'queue' && (
         <div className="flex flex-col flex-1 overflow-hidden">
-          <AppBar title="Upload Queue" />
+          <AppBar title="Upload Queue" streamScoped={false} />
           <main className="flex-1 flex flex-col overflow-hidden w-full max-w-[var(--max-width)] mx-auto">
             <QueueTab
               visitId={draftVisit?.visitId}
@@ -889,7 +903,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
         <div className="flex flex-col flex-1 overflow-hidden">
           <AppBar title="Visit History" />
           <main className="flex-1 flex flex-col overflow-hidden w-full max-w-[var(--max-width)] mx-auto">
-            <HistoryTab />
+            <HistoryTab initialVisitId={landing?.visitId ?? null} />
           </main>
         </div>
       )}
@@ -961,17 +975,31 @@ export default function App() {
   if (!auth?.id) return <LoginPage sessionExpired={auth?.sessionExpired ?? false} />;
   if (auth?.password_change_required) return <ChangePasswordPage />;
 
-  // Keyed by user so someone else signing in over an old session starts clean
-  const roles = auth?.roles ?? [];
-  const shell =
-    roles.includes('technician_lead') ? <LeadDashboard key={auth.id} />
-    : roles.includes('data_manager')  ? <ManagerDashboard key={auth.id} />
-    : <FieldApp key={auth.id} />;
-
   return (
     <>
       <ReauthPrompt />
-      {shell}
+      {/* Keyed by user so someone else signing in over an old session starts clean */}
+      <StreamProvider key={auth.id} userId={auth.id} role={auth.role}>
+        <StreamGate roles={auth?.roles ?? []} userId={auth.id} />
+      </StreamProvider>
     </>
   );
+}
+
+// Landing page until a stream is chosen; then the role's usual app, scoped to that stream
+function StreamGate({ roles, userId }) {
+  const { ready, stream } = useStream();
+  if (!ready) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100dvh', background: '#F4F6F8' }}>
+        <div style={{ fontSize: 13, color: '#8A9BB0' }}>Loading…</div>
+      </div>
+    );
+  }
+  if (!stream) return <StreamPicker />;
+  // Keyed by stream so switching starts each tab afresh (an open visit is reloaded from the device)
+  const key = `${userId}:${stream}`;
+  return roles.includes('technician_lead') ? <LeadDashboard key={key} />
+    : roles.includes('data_manager')       ? <ManagerDashboard key={key} />
+    : <FieldApp key={key} />;
 }

@@ -5,17 +5,18 @@ import ProfileButton from '../auth/ProfileSheet.jsx';
 import { getStations, getStationRainfallSummary } from '../services/api.js';
 import RainfallDataTable from '../components/RainfallDataTable.jsx';
 import StationRegistry from './StationRegistry.jsx';
-import UserManagement  from './UserManagement.jsx';
 import HistoryTab      from './HistoryTab.jsx';
 import { ErrorsTab }   from './ManagerDashboard.jsx';
-import { FieldApp } from '../App.jsx';
+import { FieldApp, HomeNavButton } from '../App.jsx';
+import DataTab from './DataTab.jsx';
+import { useStream } from '../stream/StreamContext.jsx';
+import HeaderTitle from '../components/HeaderTitle.jsx';
 
 const TABS = [
   { id: 'history',  label: 'History',  icon: '≡' },
   { id: 'stations', label: 'Stations', icon: '◉' },
-  { id: 'rainfall', label: 'Rainfall', icon: '≀' },
+  { id: 'data',     label: 'Data',     icon: '≀' },
   { id: 'errors',   label: 'Errors',   icon: '⚠' },
-  { id: 'users',    label: 'Users',    icon: '◎' },
   { id: 'field',    label: 'Field',    icon: '⊕' },
 ];
 
@@ -52,9 +53,7 @@ function RainfallOverview() {
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <header className="bg-navy h-14 flex items-center px-4 sticky top-0 z-50 shrink-0">
         <div className="w-10" />
-        <div className="flex-1 text-center">
-          <div className="text-white text-[17px] font-bold">Rainfall</div>
-        </div>
+        <HeaderTitle title="Rainfall" />
         <ProfileButton />
       </header>
 
@@ -73,7 +72,7 @@ function RainfallOverview() {
                   onClick={() => handleExpand(s.id)}
                   style={{ flex: 1, background: 'transparent', border: 'none', textAlign: 'left', padding: 0, cursor: 'pointer' }}
                 >
-                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-dark)' }}>{s.display_name}</div>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--color-text-dark)' }}>{s.display_name}</div>
                   <div style={{ fontSize: 10, color: 'var(--color-text-light)', marginTop: 1 }}>
                     {sd?.summary
                       ? (() => {
@@ -118,9 +117,10 @@ function LeadNav({ activeTab, setActiveTab }) {
         <span style={{ fontSize: '22px' }}>🛰</span>
         <div>
           <div style={{ fontSize: '13px', fontWeight: '700', color: 'var(--color-navy)' }}>SAEON FDS</div>
-          <div style={{ fontSize: '10px', color: 'var(--color-text-light)' }}>Field Network</div>
+          <div style={{ fontSize: '10px', color: 'var(--color-text-light)' }}>Field Data System</div>
         </div>
       </div>
+      <HomeNavButton />
       {TABS.map(tab => (
         <button
           key={tab.id}
@@ -135,10 +135,9 @@ function LeadNav({ activeTab, setActiveTab }) {
             <span title="Visit in progress" style={{
               position: 'absolute', top: 4, right: 4,
               background: '#C62828', color: 'white',
-              fontSize: 9, fontWeight: 700, lineHeight: 1,
+              fontSize: 9, fontWeight: 500, lineHeight: 1,
               padding: '2px 4px', borderRadius: 8,
-              minWidth: 14, textAlign: 'center',
-            }}>1</span>
+              minWidth: 14, textAlign: 'center' }}>1</span>
           )}
         </button>
       ))}
@@ -151,8 +150,7 @@ function LeadNav({ activeTab, setActiveTab }) {
           width: 36, height: 36, borderRadius: '50%',
           background: 'var(--color-navy)', color: 'white',
           fontSize: 13, fontWeight: 700,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}>
+          display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           {initials ?? '??'}
         </div>
       </div>
@@ -163,26 +161,29 @@ function LeadNav({ activeTab, setActiveTab }) {
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
 export default function LeadDashboard() {
-  const [activeTab, setActiveTab] = useState('history');
+  const { family, landing } = useStream();
+  // Home can open a tab directly; leads reach their own visit and queue through the Field tab
+  const [activeTab, setActiveTab] = useState(
+    landing?.tab === 'errors' || landing?.tab === 'history' ? landing.tab : landing ? 'field' : 'history');
 
   return (
     <div className="flex flex-col min-h-dvh app-layout">
       {activeTab === 'history'  && (
         <div className="flex flex-col flex-1 overflow-hidden">
           <header className="bg-navy h-14 flex items-center px-4 shrink-0">
-            <div className="flex-1 text-center">
-              <div className="text-white text-[17px] font-bold">History</div>
-            </div>
+            <div className="w-10" />
+            <HeaderTitle title="History" />
+            <ProfileButton />
           </header>
           <div className="flex-1 flex flex-col overflow-hidden w-full max-w-[var(--max-width)] mx-auto">
-            <HistoryTab defaultScope="all" />
+            <HistoryTab defaultScope="all" initialStatus={landing?.status ?? 'all'} initialVisitId={landing?.visitId ?? null} />
           </div>
         </div>
       )}
       {activeTab === 'stations' && <StationRegistry />}
-      {activeTab === 'rainfall' && <RainfallOverview />}
+      {/* Rain gauges keep the lead's rainfall overview (with reprocessing); other streams use the data viewer */}
+      {activeTab === 'data'     && (family === 'rainfall' ? <RainfallOverview /> : <DataTab />)}
       {activeTab === 'errors'   && <ErrorsTab />}
-      {activeTab === 'users'    && <UserManagement />}
       {activeTab === 'field'    && <FieldApp embedded={true} onLanding={() => setActiveTab('history')} />}
       <LeadNav activeTab={activeTab} setActiveTab={setActiveTab} />
     </div>

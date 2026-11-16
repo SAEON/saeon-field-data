@@ -1,33 +1,64 @@
-// Minimal structured logger — no dependencies, writes to stdout/stderr.
-// Format: [ISO timestamp] LEVEL  message  key=value ...
+// Structured JSON logging (pino). One line per event on stdout, optionally mirrored to LOG_FILE.
+//   LOG_LEVEL  trace | debug | info (default) | warn | error
+//   LOG_FILE   absolute path; when set, logs are also appended there
+// log.info(msg, ctx) / log.warn / log.error keep the call shape used across the API.
 
-function fmt(level, msg, ctx = {}) {
-  const ts      = new Date().toISOString();
-  const pairs   = Object.entries(ctx).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ');
-  const line    = pairs ? `${msg}  ${pairs}` : msg;
-  const padded  = level.padEnd(5);
-  return `[${ts}] ${padded} ${line}`;
+const crypto   = require('crypto');
+const pino     = require('pino');
+const pinoHttp = require('pino-http');
+
+const level = process.env.LOG_LEVEL || 'info';
+
+const streams = [{ stream: process.stdout }];
+if (process.env.LOG_FILE) {
+  streams.push({ stream: pino.destination({ dest: process.env.LOG_FILE, mkdir: true, sync: false }) });
+}
+
+const logger = pino(
+  {
+    level,
+    base: { service: 'fds-api' },
+    timestamp: pino.stdTimeFunctions.isoTime,
+    redact: ['req.headers.cookie', 'req.headers.authorization', 'password', '*.password', '*.csrf_token'],
+    serializers: { err: pino.stdSerializers.err },
+  },
+  pino.multistream(streams)
+);
+
+function write(lvl, msg, ctx) {
+  if (ctx && typeof ctx === 'object') logger[lvl](ctx, msg);
+  else logger[lvl](msg);
 }
 
 const log = {
-  info(msg, ctx)  { console.log(fmt('INFO',  msg, ctx)); },
-  warn(msg, ctx)  { console.warn(fmt('WARN',  msg, ctx)); },
-  error(msg, ctx) { console.error(fmt('ERROR', msg, ctx)); },
+  debug(msg, ctx) { write('debug', msg, ctx); },
+  info(msg, ctx)  { write('info',  msg, ctx); },
+  warn(msg, ctx)  { write('warn',  msg, ctx); },
+  error(msg, ctx) { write('error', msg, ctx); },
 };
 
-// HTTP request logger middleware
-function requestLogger(req, res, next) {
-  const start = Date.now();
-  res.on('finish', () => {
-    const ms    = Date.now() - start;
-    const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info';
-    log[level](`${req.method} ${req.path}`, {
-      status: res.statusCode,
-      ms,
-      ip: req.ip || req.socket?.remoteAddress,
-    });
-  });
-  next();
-}
+const IGNORED = new Set(['/health', '/api/health']);
 
-module.exports = { log, requestLogger };
+const httpLogger = pinoHttp({
+  logger,
+  genReqId(req, res) {
+    const id = req.headers['x-request-id'] || crypto.randomUUID();
+    res.setHeader('X-Request-Id', id);
+    return id;
+  },
+  autoLogging: { ignore: (req) => IGNORED.has(req.url.split('?')[0]) },
+  customLogLevel(req, res, err) {
+    if (err || res.statusCode >= 500) return 'error';
+    if (res.statusCode >= 400) return 'warn';
+    return 'info';
+  },
+  customSuccessMessage: (req, res) => `${req.method} ${(req.originalUrl || req.url).split('?')[0]} ${res.statusCode}`,
+  customErrorMessage:   (req, res) => `${req.method} ${(req.originalUrl || req.url).split('?')[0]} ${res.statusCode}`,
+  customProps: (req) => ({ user_id: req.user?.id, role: req.user?.roles?.[0] }),
+  serializers: {
+    req: (req) => ({ id: req.id, method: req.method, url: (req.originalUrl || req.url).split('?')[0], ip: req.remoteAddress }),
+    res: (res) => ({ status: res.statusCode }),
+  },
+});
+
+module.exports = { log, requestLogger: httpLogger, logger };

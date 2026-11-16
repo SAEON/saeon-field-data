@@ -5,6 +5,7 @@ import { resumeAfterAuth } from '../services/outbox.js';
 import { requestPersistentStorage } from '../utils/persistStorage.js';
 import { clearRefCache } from '../services/refCache.js';
 import { getMe, setUnauthorizedHandler } from '../services/api.js';
+import { track, setTelemetryUser } from '../services/telemetry.js';
 
 const ROLE_HIERARCHY = {
   technician:      1,
@@ -29,6 +30,7 @@ export function AuthProvider({ children }) {
   const lastCheckRef   = useRef(0);
   useEffect(() => { userRef.current = userFields; }, [userFields]);
   useEffect(() => { needsReauthRef.current = needsReauth; }, [needsReauth]);
+  useEffect(() => { setTelemetryUser(!!userFields?.id && !needsReauth); }, [userFields?.id, needsReauth]);
 
   // Only a definitive "no session" signs the user out. If the server can't be reached (no signal, weak
   // link, captive portal, 5xx) the cached profile keeps the app usable and the check is repeated later.
@@ -41,6 +43,7 @@ export function AuthProvider({ children }) {
       if (current && await hasUnsentWork(current.id)) {
         setUserFields(prev => prev ?? current);
         setSessionExpired(true);
+        if (!needsReauthRef.current) track('reauth_prompt');
         setNeedsReauth(true);
         setOfflineSession(false);
         setIsReady(true);
@@ -84,6 +87,7 @@ export function AuthProvider({ children }) {
       roles:                   (me?.role ?? cached?.role) ? [me?.role ?? cached?.role] : [],
       initials:                deriveInitials(traits.name),
       department:              me?.department ?? cached?.department ?? null,
+      isAdmin:                 me ? !!me.is_admin : !!cached?.isAdmin,
       password_change_required: me?.password_change_required ?? cached?.password_change_required ?? false,
       sessionExpiresAt:        res.session.expires_at ?? null,
     };
@@ -135,6 +139,7 @@ export function AuthProvider({ children }) {
     await submitLogin(flow.id, csrfToken, email, password);
     setJustSignedOut(false);
     setSessionExpired(false);
+    if (needsReauthRef.current) track('reauth_done');
     setNeedsReauth(false);
     await applySession();
   }, [applySession]);

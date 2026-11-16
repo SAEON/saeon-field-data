@@ -82,7 +82,7 @@ function SaveBtn({ state, hasValue, onClick }) {
     <button
       onClick={onClick}
       disabled={!hasValue || state === 'saving' || state === 'saved' || state === 'queued'}
-      className={`px-3 h-8 rounded-lg text-[11px] font-semibold border-none shrink-0 transition-colors ${
+      className={`px-3 h-8 rounded-lg text-[11px] font-medium border-none shrink-0 transition-colors ${
         state === 'saved'  ? 'bg-success-light text-success' :
         state === 'error'  ? 'bg-error-light text-error'     :
         state === 'queued' ? 'bg-surface-dark text-blue'     :
@@ -120,7 +120,7 @@ function ChipsField({ readingType, label, required, hint, options, existingReadi
   return (
     <div className="form-card">
       <div className="flex items-baseline justify-between mb-2">
-        <div className="text-[12px] font-semibold text-text-dark">
+        <div className="text-[12px] font-medium text-text-dark">
           {label} {required && <span className="text-warning text-[11px]">*</span>}
         </div>
         {hint && <span className="text-[10px] text-text-light">{hint}</span>}
@@ -182,7 +182,7 @@ function ToggleField({ readingType, label, required, existingReading, onSave }) 
                 key={lbl}
                 onClick={() => !saved && setValue(active ? null : isYes)}
                 disabled={saved}
-                className="w-10 h-7 rounded-md text-[11px] font-semibold"
+                className="w-10 h-7 rounded-md text-[11px] font-medium"
                 style={{
                   border:     `1.5px solid ${active ? (isYes ? '#2E7D32' : '#B71C1C') : 'var(--color-border)'}`,
                   background: active ? (isYes ? '#E8F5E9' : '#FFEBEE') : 'var(--color-surface)',
@@ -219,7 +219,7 @@ function NumberField({ readingType, label, required, hint, unit, placeholder, st
   return (
     <div className="form-card">
       <div className="flex items-baseline justify-between mb-1.5">
-        <div className="text-[12px] font-semibold text-text-dark">
+        <div className="text-[12px] font-medium text-text-dark">
           {label} {required && <span className="text-warning text-[11px]">*</span>}
         </div>
         {hint && <span className="text-[10px] text-text-light">{hint}</span>}
@@ -237,7 +237,7 @@ function NumberField({ readingType, label, required, hint, unit, placeholder, st
             style={{ height: '38px', ...(unit && { paddingRight: '44px' }) }}
           />
           {unit && (
-            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[12px] font-semibold text-text-light pointer-events-none">
+            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[12px] font-medium text-text-light pointer-events-none">
               {unit}
             </span>
           )}
@@ -269,7 +269,7 @@ function TimeField({ readingType, label, required, hint, existingReading, onSave
   return (
     <div className="form-card">
       <div className="flex items-baseline justify-between mb-1.5">
-        <div className="text-[12px] font-semibold text-text-dark">
+        <div className="text-[12px] font-medium text-text-dark">
           {label} {required && <span className="text-warning text-[11px]">*</span>}
         </div>
         {hint && <span className="text-[10px] text-text-light">{hint}</span>}
@@ -318,7 +318,7 @@ function DateTimeField({ readingType, label, hint, existingReading, onSave }) {
   return (
     <div className="form-card">
       <div className="flex items-baseline justify-between mb-1.5">
-        <div className="text-[12px] font-semibold text-text-dark">{label}</div>
+        <div className="text-[12px] font-medium text-text-dark">{label}</div>
         {hint && <span className="text-[10px] text-text-light">{hint}</span>}
       </div>
       <div className="flex gap-2">
@@ -356,7 +356,7 @@ function WindVaneField({ existingReading, onSave }) {
   return (
     <div className="form-card">
       <div className="flex items-baseline justify-between mb-2">
-        <div className="text-[12px] font-semibold text-text-dark">Wind vane readable?</div>
+        <div className="text-[12px] font-medium text-text-dark">Wind vane readable?</div>
         <span className="text-[10px] text-text-light">Optional</span>
       </div>
       <div className="flex gap-1.5 mb-2.5">
@@ -365,7 +365,7 @@ function WindVaneField({ existingReading, onSave }) {
             key={opt}
             onClick={() => !saved && setValue(value === opt ? null : opt)}
             disabled={saved}
-            className="flex-1 h-8 rounded-lg text-[11px] font-semibold transition-colors"
+            className="flex-1 h-8 rounded-lg text-[11px] font-medium transition-colors"
             style={{
               border:     `1.5px solid ${value === opt ? 'var(--color-blue)' : 'var(--color-border)'}`,
               background: value === opt ? 'var(--color-blue-light)' : 'var(--color-surface)',
@@ -437,11 +437,9 @@ function SiteConditionSection({ existingReading, onSave }) {
 function SectionDivider({ label }) {
   return (
     <div style={{
-      fontSize: 10, fontWeight: 700, letterSpacing: '0.1em',
-      textTransform: 'uppercase', color: 'var(--color-text-light)',
+      fontSize: 10, fontWeight: 500, color: 'var(--color-text-light)',
       borderTop: '1px solid var(--color-border)',
-      paddingTop: 10, marginTop: 6, marginBottom: 4,
-    }}>
+      paddingTop: 10, marginTop: 6, marginBottom: 4 }}>
       {label}
     </div>
   );
@@ -606,7 +604,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
       <SectionDivider label="Raingauge" />
 
       <div className="form-card">
-        <div className="text-[12px] font-semibold text-text-dark mb-2">
+        <div className="text-[12px] font-medium text-text-dark mb-2">
           Purpose of visit? <span className="text-warning text-[11px]">*</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -623,7 +621,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
       {hasRgDeploy && (
         <div className="form-card" style={{ borderColor: '#BBF7D0' }}>
-          <div className="text-[12px] font-semibold text-text-dark mb-2">New raingauge</div>
+          <div className="text-[12px] font-medium text-text-dark mb-2">New raingauge</div>
           <div className="flex flex-col gap-2">
             <input type="text" value={rgSerial} onChange={e => setRgSerial(e.target.value)}
               placeholder="New serial no. (from instrument label)"
@@ -638,7 +636,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
                 placeholder="mm per tip — leave blank for 0.254 default"
                 className={`field-input w-full ${rgMmPerTip ? 'field-input--active' : ''}`}
                 style={{ height: 36, paddingRight: 60 }} />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">mm/tip</span>
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">mm/tip</span>
             </div>
           </div>
         </div>
@@ -646,7 +644,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
       {hasRgCal && (
         <div className="form-card" style={{ borderColor: '#DBEAFE' }}>
-          <div className="text-[12px] font-semibold text-text-dark mb-2">
+          <div className="text-[12px] font-medium text-text-dark mb-2">
             {rgActs.has('raingauge_calibrate') ? 'Calibration details' : 'Calibration check'}
           </div>
           {gaugePrefilled && (
@@ -666,7 +664,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
                 placeholder="Confirmed mm per tip (e.g. 0.254)"
                 className={`field-input w-full ${rgCalMm ? 'field-input--active' : ''}`}
                 style={{ height: 36, paddingRight: 60 }} />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">mm/tip</span>
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">mm/tip</span>
             </div>
           </div>
           {rgActs.has('raingauge_calibration_check') && (
@@ -696,7 +694,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
                 const pass = drift <= 3;
                 return (
                   <div className="mt-2 flex items-center gap-2">
-                    <span className="text-[11px] font-semibold" style={{ color: pass ? 'var(--color-success)' : 'var(--color-error)' }}>
+                    <span className="text-[11px] font-medium" style={{ color: pass ? 'var(--color-success)' : 'var(--color-error)' }}>
                       {pass ? '✓ Pass' : '⚠ Fail'}
                     </span>
                     <span className="text-[11px] text-text-light">
@@ -713,7 +711,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
       {hasMaintenance && (
         <div className="form-card">
-          <div className="text-[12px] font-semibold text-text-dark mb-1.5">Routine maintenance checks</div>
+          <div className="text-[12px] font-medium text-text-dark mb-1.5">Routine maintenance checks</div>
           <div className="text-[11px] text-text-light mb-2.5">Select all completed.</div>
           <div className="flex flex-wrap gap-1.5">
             {RG_MAINT_CHECKS.map(opt => (
@@ -732,7 +730,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
         <>
           <div className="form-card">
             <div className="flex items-baseline justify-between mb-1.5">
-              <div className="text-[12px] font-semibold text-text-dark">Rainfall accumulated in gauge</div>
+              <div className="text-[12px] font-medium text-text-dark">Rainfall accumulated in gauge</div>
               <span className="text-[10px] text-text-light">Optional</span>
             </div>
             <div className="relative" style={{ display: 'inline-block' }}>
@@ -740,13 +738,13 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
                 placeholder="0.0"
                 className={`field-input ${gaugeReading ? 'field-input--active' : ''}`}
                 style={{ height: '36px', width: 120, paddingRight: '34px' }} />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">mm</span>
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">mm</span>
             </div>
           </div>
 
           <div className="form-card">
             <div className="flex items-baseline justify-between mb-1.5">
-              <div className="text-[12px] font-semibold text-text-dark">When did you last check the gauge?</div>
+              <div className="text-[12px] font-medium text-text-dark">When did you last check the gauge?</div>
               <span className="text-[10px] text-text-light">Optional</span>
             </div>
             <div className="flex gap-2.5">
@@ -768,7 +766,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
           </div>
 
           <div className="form-card">
-            <div className="text-[12px] font-semibold text-text-dark mb-2">
+            <div className="text-[12px] font-medium text-text-dark mb-2">
               Did you tip the bucket manually?
               {didTip === null && <span style={{ color: 'var(--color-error)', marginLeft: 4 }}>*</span>}
             </div>
@@ -784,7 +782,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
       <div className="form-card">
         <div className="flex items-baseline justify-between mb-2">
-          <div className="text-[12px] font-semibold text-text-dark">Raingauge condition <span className="text-warning text-[11px]">*</span></div>
+          <div className="text-[12px] font-medium text-text-dark">Raingauge condition <span className="text-warning text-[11px]">*</span></div>
           <span className="text-[10px] text-text-light">How did you find the gauge?</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -798,7 +796,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
       {hasRgProblem && (
         <div className="form-card" style={{ borderColor: '#FDE68A' }}>
-          <div className="text-[12px] font-semibold text-text-dark mb-1">
+          <div className="text-[12px] font-medium text-text-dark mb-1">
             Notes <span className="text-warning text-[11px]">*</span>
           </div>
           <textarea value={rgNotes} onChange={e => setRgNotes(e.target.value)}
@@ -811,7 +809,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
       <SectionDivider label="Logger" />
 
       <div className="form-card">
-        <div className="text-[12px] font-semibold text-text-dark mb-2">
+        <div className="text-[12px] font-medium text-text-dark mb-2">
           Logger activity <span className="text-warning text-[11px]">*</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -828,7 +826,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
       {hasLoggerProblem && (
         <div className="form-card" style={{ borderColor: '#FDE68A' }}>
-          <div className="text-[12px] font-semibold text-text-dark mb-1">
+          <div className="text-[12px] font-medium text-text-dark mb-1">
             Notes <span className="text-warning text-[11px]">*</span>
           </div>
           <textarea value={loggerNotes} onChange={e => setLoggerNotes(e.target.value)}
@@ -839,7 +837,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
       {hasLoggerDeploy && (
         <div className="form-card" style={{ borderColor: '#BBF7D0' }}>
-          <div className="text-[12px] font-semibold text-text-dark mb-2">New logger serial or asset no.</div>
+          <div className="text-[12px] font-medium text-text-dark mb-2">New logger serial or asset no.</div>
           <div className="flex flex-col gap-2">
             <input type="text" value={loggerSerial} onChange={e => setLoggerSerial(e.target.value)}
               placeholder="Serial no. (from instrument label)"
@@ -856,7 +854,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
       {!hasLoggerProblem && (
         <div className="form-card">
           <div className="flex items-baseline justify-between mb-2">
-            <div className="text-[12px] font-semibold text-text-dark">Logger readings</div>
+            <div className="text-[12px] font-medium text-text-dark">Logger readings</div>
             <span className="text-[10px] text-text-light">From HOBO display (Optional)</span>
           </div>
           <div className="flex gap-8">
@@ -867,7 +865,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
                   placeholder="—"
                   className={`field-input ${battery ? 'field-input--active' : ''}`}
                   style={{ height: '36px', width: 120, paddingRight: '28px' }} />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">%</span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">%</span>
               </div>
             </div>
             <div className="flex flex-col gap-1">
@@ -877,7 +875,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
                   placeholder="—"
                   className={`field-input ${memory ? 'field-input--active' : ''}`}
                   style={{ height: '36px', width: 120, paddingRight: '28px' }} />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">%</span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">%</span>
               </div>
             </div>
           </div>
@@ -886,7 +884,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
       {hasLoggerMaintenance && (
         <div className="form-card">
-          <div className="text-[12px] font-semibold text-text-dark mb-1.5">Logger checks</div>
+          <div className="text-[12px] font-medium text-text-dark mb-1.5">Logger checks</div>
           <div className="text-[11px] text-text-light mb-2.5">Select all that apply.</div>
           <div className="flex flex-wrap gap-1.5">
             {LOGGER_MAINT_CHECKS.map(opt => (
@@ -994,7 +992,7 @@ function BarologgerForm({ saved, onSave }) {
   return (
     <>
       <div className="form-card">
-        <div className="text-[12px] font-semibold text-text-dark mb-2">
+        <div className="text-[12px] font-medium text-text-dark mb-2">
           Logger activity <span className="text-warning text-[11px]">*</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -1011,7 +1009,7 @@ function BarologgerForm({ saved, onSave }) {
 
       <div className="form-card">
         <div className="flex items-baseline justify-between mb-1.5">
-          <div className="text-[12px] font-semibold text-text-dark">Battery voltage</div>
+          <div className="text-[12px] font-medium text-text-dark">Battery voltage</div>
           <span className="text-[10px] text-text-light">Optional</span>
         </div>
         <div className="relative" style={{ display: 'inline-block' }}>
@@ -1020,12 +1018,12 @@ function BarologgerForm({ saved, onSave }) {
             disabled={locked}
             className={`field-input ${battery ? 'field-input--active' : ''}`}
             style={{ height: 36, width: 110, paddingRight: 28 }} />
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">V</span>
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">V</span>
         </div>
       </div>
 
       <div className="form-card">
-        <div className="text-[12px] font-semibold text-text-dark mb-2">
+        <div className="text-[12px] font-medium text-text-dark mb-2">
           Logger condition <span className="text-warning text-[11px]">*</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -1162,7 +1160,7 @@ function GroundwaterForm({ saved, onSave, stationId }) {
       <SectionDivider label="Logger" />
 
       <div className="form-card">
-        <div className="text-[12px] font-semibold text-text-dark mb-2">
+        <div className="text-[12px] font-medium text-text-dark mb-2">
           Logger activity <span className="text-warning text-[11px]">*</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -1179,7 +1177,7 @@ function GroundwaterForm({ saved, onSave, stationId }) {
 
       {hasMaintenance && (
         <div className="form-card">
-          <div className="text-[12px] font-semibold text-text-dark mb-1.5">Maintenance checks</div>
+          <div className="text-[12px] font-medium text-text-dark mb-1.5">Maintenance checks</div>
           <div className="text-[11px] text-text-light mb-2.5">Select all completed.</div>
           <div className="flex flex-wrap gap-1.5">
             {LOGGER_MAINT_CHECKS.map(label => (
@@ -1207,7 +1205,7 @@ function GroundwaterForm({ saved, onSave, stationId }) {
                 disabled={locked}
                 className={`field-input ${dipperDepth ? 'field-input--active' : ''}`}
                 style={{ height: 36, width: 110, paddingRight: 28 }} />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">m</span>
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">m</span>
             </div>
           </div>
           <div className="flex flex-col gap-1">
@@ -1223,7 +1221,7 @@ function GroundwaterForm({ saved, onSave, stationId }) {
 
       <div className="form-card">
         <div className="flex items-baseline gap-2 mb-1.5">
-          <span className="text-[12px] font-semibold text-text-dark">Casing height</span>
+          <span className="text-[12px] font-medium text-text-dark">Casing height</span>
           <span className="text-[10px] text-text-light">(optional)</span>
         </div>
         <div className="relative" style={{ display: 'inline-block' }}>
@@ -1232,7 +1230,7 @@ function GroundwaterForm({ saved, onSave, stationId }) {
             disabled={locked}
             className={`field-input ${casingVerify ? 'field-input--active' : ''}`}
             style={{ height: 36, width: 110, paddingRight: 28 }} />
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">m</span>
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">m</span>
         </div>
         {casingVerify && stationCasingHt != null && Math.abs(parseFloat(casingVerify) - stationCasingHt) > 0.005 && (
           <div className="mt-1.5 text-[11px] text-warning font-medium">
@@ -1246,7 +1244,7 @@ function GroundwaterForm({ saved, onSave, stationId }) {
 
       <div className="form-card">
         <div className="flex items-baseline justify-between mb-2">
-          <div className="text-[12px] font-semibold text-text-dark">Water colour / clarity</div>
+          <div className="text-[12px] font-medium text-text-dark">Water colour / clarity</div>
           <span className="text-[10px] text-text-light">Optional</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -1263,7 +1261,7 @@ function GroundwaterForm({ saved, onSave, stationId }) {
 
       <div className="form-card">
         <div className="flex items-baseline justify-between mb-1.5">
-          <div className="text-[12px] font-semibold text-text-dark">Battery voltage</div>
+          <div className="text-[12px] font-medium text-text-dark">Battery voltage</div>
           <span className="text-[10px] text-text-light">Optional</span>
         </div>
         <div className="relative" style={{ display: 'inline-block' }}>
@@ -1272,12 +1270,12 @@ function GroundwaterForm({ saved, onSave, stationId }) {
             disabled={locked}
             className={`field-input ${battery ? 'field-input--active' : ''}`}
             style={{ height: 36, width: 110, paddingRight: 28 }} />
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">V</span>
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">V</span>
         </div>
       </div>
 
       <div className="form-card">
-        <div className="text-[12px] font-semibold text-text-dark mb-2">
+        <div className="text-[12px] font-medium text-text-dark mb-2">
           Site condition <span className="text-warning text-[11px]">*</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -1315,7 +1313,7 @@ const STATIC_POWER = ['solar_panel_capacity_w', 'charge_controller_model', 'batt
 function PowerNumRow({ label, val, onChange, unit, ph, locked, fromLast }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <div className="text-[12px] font-semibold text-text-dark" style={{ minWidth: 150 }}>
+      <div className="text-[12px] font-medium text-text-dark" style={{ minWidth: 150 }}>
         {label}<span className="text-warning text-[11px] ml-0.5">*</span>
         {fromLast && <div className="text-[10px] font-normal text-text-light">from last visit</div>}
       </div>
@@ -1326,7 +1324,7 @@ function PowerNumRow({ label, val, onChange, unit, ph, locked, fromLast }) {
           className={`field-input w-full ${val ? 'field-input--active' : ''}`}
           style={{ height: 34, fontSize: 12, paddingRight: 30 }}
         />
-        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">{unit}</span>
+        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">{unit}</span>
       </div>
     </div>
   );
@@ -1466,7 +1464,7 @@ function MetForm({ saved, onSave, onDelete, stationId, onActsChange, stagedConfi
   return (
     <>
     <div className="form-card">
-      <div className="text-[12px] font-semibold text-text-dark mb-2">
+      <div className="text-[12px] font-medium text-text-dark mb-2">
         Purpose of visit <span className="text-warning text-[11px]">*</span>
       </div>
       <div className="flex flex-wrap gap-1.5 mb-4">
@@ -1485,7 +1483,7 @@ function MetForm({ saved, onSave, onDelete, stationId, onActsChange, stagedConfi
 
       {!maint && (<>
       <div className="mb-3">
-        <div className="text-[11px] font-bold text-text-light uppercase tracking-wide mb-2" style={{ letterSpacing: '0.06em' }}>Power system</div>
+        <div className="text-[11px] font-medium text-text-light mb-2" style={{ letterSpacing: '0.06em' }}>Power system</div>
         {canCopyLast && (
           <div className="mb-2">
             <CopyLastPill onClick={copyLast} />
@@ -1496,7 +1494,7 @@ function MetForm({ saved, onSave, onDelete, stationId, onActsChange, stagedConfi
           <PowerNumRow label="Solar panel voltage (open circuit)" val={solarOcv} onChange={touch(setSolarOcv)} unit="V" locked={locked} />
 
           <div className="flex items-center justify-between gap-3">
-            <div className="text-[12px] font-semibold text-text-dark" style={{ minWidth: 150 }}>
+            <div className="text-[12px] font-medium text-text-dark" style={{ minWidth: 150 }}>
               Charge controller model<span className="text-warning text-[11px] ml-0.5">*</span>
               {prefilled.charge_controller_model && <div className="text-[10px] font-normal text-text-light">from last visit</div>}
             </div>
@@ -1509,7 +1507,7 @@ function MetForm({ saved, onSave, onDelete, stationId, onActsChange, stagedConfi
           <PowerNumRow label="Charge controller output voltage" val={ctrlOut} onChange={touch(setCtrlOut)} unit="V" locked={locked} />
 
           <div className="flex items-center justify-between gap-3">
-            <div className="text-[12px] font-semibold text-text-dark" style={{ minWidth: 150 }}>
+            <div className="text-[12px] font-medium text-text-dark" style={{ minWidth: 150 }}>
               Charge controller condition<span className="text-warning text-[11px] ml-0.5">*</span>
             </div>
             <select value={ctrlCond ?? ''} disabled={locked}
@@ -1529,7 +1527,7 @@ function MetForm({ saved, onSave, onDelete, stationId, onActsChange, stagedConfi
       <div style={{ borderTop: '1px solid var(--color-border)', marginBottom: '0.75rem' }} />
 
       <div className="mb-3">
-        <div className="text-[12px] font-semibold text-text-dark mb-1.5">
+        <div className="text-[12px] font-medium text-text-dark mb-1.5">
           Cables intact? <span className="text-warning text-[11px]">*</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -1726,7 +1724,7 @@ function MetSensorConfirmationSection({ stationId, visitId, saved, locked, onSav
 
   return (
     <>
-      <div className="flex items-center gap-1.5 pb-2 pt-1 text-[12px] font-semibold text-text-dark">
+      <div className="flex items-center gap-1.5 pb-2 pt-1 text-[12px] font-medium text-text-dark">
         Confirm deployed sensors
       </div>
       {shown.map(sensor => {
@@ -1740,7 +1738,7 @@ function MetSensorConfirmationSection({ stationId, visitId, saved, locked, onSav
                 <div className="font-bold text-text-dark" style={{ fontSize: 13 }}>{sensor.label}</div>
                 {sensorIdentity(sensor) && <div className="text-text-light" style={{ fontSize: 11 }}>{sensorIdentity(sensor)}</div>}
               </div>
-              <span className="font-semibold text-success" style={{ fontSize: 11 }}>✓ Changed</span>
+              <span className="font-medium text-success" style={{ fontSize: 11 }}>✓ Changed</span>
             </div>
           );
         }
@@ -1771,7 +1769,7 @@ function MetSensorConfirmationSection({ stationId, visitId, saved, locked, onSav
                   onClick={() => chooseNoChange(sensor.id)}
                   disabled={state === 'saving' || locked}
                   className={state === 'confirmed' ? 'bg-success-light text-success' : 'bg-white text-text-med'}
-                  style={{ fontSize: 12, height: 32, padding: '0 12px', lineHeight: 1, borderRadius: 8, fontWeight: 600,
+                  style={{ fontSize: 12, height: 32, padding: '0 12px', lineHeight: 1, borderRadius: 8, fontWeight: 500,
                            border: state === 'confirmed' ? '1.5px solid currentColor' : '1.5px solid #D7DCE3' }}
                 >
                   {state === 'confirmed' ? '✓ No change' : 'No change'}
@@ -1780,7 +1778,7 @@ function MetSensorConfirmationSection({ stationId, visitId, saved, locked, onSav
                   onClick={() => chooseChanged(sensor.id)}
                   disabled={state === 'saving' || locked}
                   className={state === 'changing' || state === 'error' || state === 'saving' ? 'bg-navy text-white' : 'bg-white text-text-med'}
-                  style={{ fontSize: 12, height: 32, padding: '0 12px', lineHeight: 1, borderRadius: 8, fontWeight: 600,
+                  style={{ fontSize: 12, height: 32, padding: '0 12px', lineHeight: 1, borderRadius: 8, fontWeight: 500,
                            border: state === 'changing' || state === 'error' || state === 'saving' ? '1.5px solid var(--color-navy)' : '1.5px solid #D7DCE3' }}
                 >
                   Changed
@@ -1876,14 +1874,14 @@ function MetSensorConfirmationSection({ stationId, visitId, saved, locked, onSav
                 <div className="flex gap-2">
                   <button
                     onClick={() => setCardState(prev => ({ ...prev, [sensor.id]: 'idle' }))}
-                    className="px-3 h-8 rounded-lg text-[11px] font-semibold bg-surface-dark text-text-light border-none"
+                    className="px-3 h-8 rounded-lg text-[11px] font-medium bg-surface-dark text-text-light border-none"
                   >
                     Cancel
                   </button>
                   <button
                     onClick={() => saveChange(sensor)}
                     disabled={!canSave}
-                    className="flex-1 h-8 rounded-lg text-[11px] font-semibold border-none text-white transition-colors"
+                    className="flex-1 h-8 rounded-lg text-[11px] font-medium border-none text-white transition-colors"
                     style={{ background: canSave ? 'var(--color-navy)' : '#BDBDBD' }}
                   >
                     {state === 'saving' ? 'Saving…' : 'Save change'}
@@ -2003,7 +2001,7 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
     const tolStr = tolerance != null ? ` (tol. ±${tolerance}${unit})` : '';
     const passTag = tolerance != null ? ` — ${pass ? 'PASS' : 'FAIL'}` : '';
     return (
-      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ml-2 ${
+      <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ml-2 ${
         pass === false ? 'bg-error-light text-error' : 'bg-success-light text-success'
       }`}>
         {sign}{error.toFixed(3)}{unit}{tolStr}{passTag}
@@ -2020,7 +2018,7 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
     return (
       <div className="form-card">
         <div className="flex items-center justify-between mb-1">
-          <span className="text-[12px] font-semibold text-text-dark">{label}</span>
+          <span className="text-[12px] font-medium text-text-dark">{label}</span>
           <span className="text-[11px] capitalize px-2 py-0.5 rounded-full bg-surface-dark text-text-light">{parameter}</span>
         </div>
         <div className="text-[11px] text-success font-medium mt-1">
@@ -2042,10 +2040,10 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
     <div className="form-card">
       <div className="flex items-start justify-between mb-3">
         <div>
-          <span className="text-[12px] font-semibold text-text-dark">{label}</span>
+          <span className="text-[12px] font-medium text-text-dark">{label}</span>
           {identity && (
             <div className="text-[11px] text-text-light mt-0.5">
-              Confirm this is the right instrument: <span className="font-semibold text-text-dark">{identity}</span>
+              Confirm this is the right instrument: <span className="font-medium text-text-dark">{identity}</span>
             </div>
           )}
         </div>
@@ -2113,7 +2111,7 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
                     key={c.id}
                     onClick={() => setChoice(choice === c.id ? null : c.id)}
                     className={choice === c.id ? 'bg-navy text-white' : 'bg-white text-text-med'}
-                    style={{ fontSize: 12, minHeight: 32, padding: '6px 12px', textAlign: 'left', borderRadius: 8, fontWeight: 600,
+                    style={{ fontSize: 12, minHeight: 32, padding: '6px 12px', textAlign: 'left', borderRadius: 8, fontWeight: 500,
                              border: choice === c.id ? '1.5px solid var(--color-navy)' : '1.5px solid #D7DCE3' }}
                   >
                     {c.label}
@@ -2129,7 +2127,7 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
           ) : (
             <button
               onClick={() => setChoice(choice === 'offset' ? null : 'offset')}
-              className="bg-transparent border-none p-0 text-[11px] font-semibold"
+              className="bg-transparent border-none p-0 text-[11px] font-medium"
               style={{ color: 'var(--color-navy)' }}
             >
               {choice === 'offset' ? 'Cancel offset' : 'Apply an offset anyway (optional)'}
@@ -2200,7 +2198,7 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
         <button
           onClick={handleSave}
           disabled={!canSave || saveState === 'saving'}
-          className="mt-3 w-full h-9 rounded-xl text-[12px] font-semibold border-none transition-colors"
+          className="mt-3 w-full h-9 rounded-xl text-[12px] font-medium border-none transition-colors"
           style={{ background: canSave ? 'var(--color-navy)' : '#BDBDBD', color: '#fff' }}
         >
           {saveLabel}
@@ -2303,7 +2301,7 @@ function MetCalibrationSection({ visitId, stationId, onComplete, sensorScope = n
 
   return (
     <>
-      <div className="flex items-center gap-1.5 pb-2 pt-1 text-[12px] font-semibold text-text-dark">
+      <div className="flex items-center gap-1.5 pb-2 pt-1 text-[12px] font-medium text-text-dark">
         Calibration checks ({savedCards.size}/{required.length} complete)
       </div>
       {required.map(card => (
@@ -2339,14 +2337,14 @@ function SensorScopePicker({ stationId, scope, onChange }) {
 
   return (
     <div className="form-card">
-      <div className="text-[12px] font-semibold text-text-dark mb-2">
+      <div className="text-[12px] font-medium text-text-dark mb-2">
         Choose sensor <span className="text-warning text-[11px]">*</span>
       </div>
       {chosen.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mb-2">
           {chosen.map(s => (
             <span key={s.id} className="inline-flex items-center gap-1.5 rounded-lg bg-surface-dark text-text-dark"
-              style={{ fontSize: 12, padding: '4px 8px', fontWeight: 600 }}>
+              style={{ fontSize: 12, padding: '4px 8px', fontWeight: 500 }}>
               {nameOf(s)}
               <button onClick={() => onChange(prev => removeFromScope(prev, s.id))} aria-label={`Remove ${s.label}`}
                 className="bg-transparent border-none p-0 text-text-light" style={{ fontSize: 13, lineHeight: 1 }}>✕</button>
@@ -2476,7 +2474,7 @@ function SensorMaintenanceCard({ sensor, saved, onSave, onDelete, lastVisit = nu
           <div className="text-[13px] font-bold text-text-dark">{sensor.label}</div>
           {sensorIdentity(sensor) && <div className="text-[11px] text-text-light">{sensorIdentity(sensor)}</div>}
         </div>
-        <div className="text-[11px] font-semibold text-text-light">
+        <div className="text-[11px] font-medium text-text-light">
           {status === 'saving' ? 'Saving…' : status === 'queued' ? '≡ Queued' : status === 'error' ? 'Not saved'
             : complete ? '✓ Saved' : ''} {open ? '▾' : '▸'}
         </div>
@@ -2491,7 +2489,7 @@ function SensorMaintenanceCard({ sensor, saved, onSave, onDelete, lastVisit = nu
           )}
           {fields.filter(visible).map(f => (
             <div key={f.key} className="flex items-center justify-between gap-3">
-              <label className="text-[12px] font-semibold text-text-dark">
+              <label className="text-[12px] font-medium text-text-dark">
                 {f.label} <span className="text-warning text-[11px]">*</span>
               </label>
               {f.options && (
@@ -2526,7 +2524,7 @@ function SensorMaintenanceCard({ sensor, saved, onSave, onDelete, lastVisit = nu
           ))}
 
           <div>
-            <label className="text-[12px] font-semibold text-text-dark block mb-1">Remarks <span className="text-text-light font-normal">(optional)</span></label>
+            <label className="text-[12px] font-medium text-text-dark block mb-1">Remarks <span className="text-text-light font-normal">(optional)</span></label>
             <textarea value={values.remarks ?? ''} rows={2}
               onChange={e => setVal('remarks', e.target.value)}
               onBlur={commitRemarks}
@@ -2567,7 +2565,7 @@ function MetSensorMaintenanceSection({ stationId, saved, onSave, onDelete, onCom
 
   return (
     <>
-      <div className="flex items-center gap-1.5 pb-2 pt-1 text-[12px] font-semibold text-text-dark">
+      <div className="flex items-center gap-1.5 pb-2 pt-1 text-[12px] font-medium text-text-dark">
         Sensor maintenance ({done}/{shown.length} complete)
       </div>
       {shown.map(s => (
@@ -2722,7 +2720,7 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
             </span>
             <button
               onClick={handleRetryFailed}
-              className="text-[11px] font-semibold text-error bg-transparent border-none ml-3 shrink-0"
+              className="text-[11px] font-medium text-error bg-transparent border-none ml-3 shrink-0"
             >
               Retry →
             </button>

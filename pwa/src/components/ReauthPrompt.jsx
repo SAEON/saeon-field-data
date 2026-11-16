@@ -79,7 +79,7 @@ export default function ReauthPrompt() {
                 placeholder="Password" className="field-input w-full" style={{ height: 40 }} />
               {error && <div className="text-[12px] text-error">{error}</div>}
               <button type="submit" disabled={loading}
-                className="w-full h-10 rounded-xl text-white text-[12px] font-semibold border-none"
+                className="w-full h-10 rounded-xl text-white text-[12px] font-medium border-none"
                 style={{ background: loading ? '#8A9BB0' : 'var(--color-navy)', fontSize: 12 }}>
                 {loading ? 'Signing in…' : noSignal ? 'Try again' : 'Sign in'}
               </button>

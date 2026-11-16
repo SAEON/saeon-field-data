@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { sensorIdentity, hasIdentifier, identifierHint } from '../utils/sensorIdentity.js';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import ProfileButton from '../auth/ProfileSheet.jsx';
+import { useStream } from '../stream/StreamContext.jsx';
+import HeaderTitle from '../components/HeaderTitle.jsx';
 import { getStationsRegistry, createStation, updateStation, deactivateStation, getStationCoverage, getUsers, getInstrumentHistory, createInstrumentRecord, getVisits, getMetInstrumentTypes, getStationSensors, getStationSensorHistory, assignSensor, getBarologgerStations, getDepartments } from '../services/api.js';
 
 const DATA_FAMILY_OPTIONS = [
@@ -22,9 +24,7 @@ function AppBar({ title }) {
   return (
     <header className="bg-navy h-14 flex items-center px-4 sticky top-0 z-50 shrink-0">
       <div className="w-10" />
-      <div className="flex-1 text-center">
-        <div className="text-white text-[17px] font-bold">{title}</div>
-      </div>
+      <HeaderTitle title={title} />
       <ProfileButton />
     </header>
   );
@@ -34,7 +34,7 @@ function Fab({ label, onPress }) {
   return (
     <button
       onClick={onPress}
-      className="fixed flex items-center gap-1.5 rounded-full bg-navy text-white text-[12px] font-semibold shadow-lg border-none z-40"
+      className="fixed flex items-center gap-1.5 rounded-full bg-navy text-white text-[12px] font-medium shadow-lg border-none z-40"
       style={{ fontSize: 12, bottom: 72, right: 16, height: 36, paddingLeft: 14, paddingRight: 14 }}
     >
       <span style={{ fontSize: 16, lineHeight: 1, marginTop: -1 }}>+</span>
@@ -53,9 +53,8 @@ function FamilyBadge({ family }) {
   const s = { label: LABELS[family] || LABELS.other };
   return (
     <span style={{
-      fontSize: 10, fontWeight: 700, padding: '2px 6px',
-      borderRadius: 4, background: 'var(--color-surface-dark)', color: 'var(--color-text-med)',
-    }}>
+      fontSize: 10, fontWeight: 500, padding: '2px 6px',
+      borderRadius: 4, background: 'var(--color-surface-dark)', color: 'var(--color-text-med)' }}>
       {s.label}
     </span>
   );
@@ -208,7 +207,7 @@ function StationSheet({ station, onClose, onSaved }) {
   }
 
   const inputCls = 'w-full h-9 px-2.5 rounded-lg border border-border bg-white text-[12px] text-text-dark';
-  const labelCls = 'text-[10px] font-semibold text-text-light uppercase tracking-wide mb-1';
+  const labelCls = 'text-[10px] font-medium text-text-light mb-1';
 
   // After creating a met station, show sensor setup inline before closing
   if (createdStation) {
@@ -217,13 +216,13 @@ function StationSheet({ station, onClose, onSaved }) {
         <div className="back-sheet" style={{ maxHeight: '90dvh', overflowY: 'auto', paddingBottom: 24 }}>
           <div className="flex items-center justify-between mb-1">
             <div className="text-[13px] font-bold text-text-dark">Station created</div>
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold"
+            <span className="text-[11px] px-2 py-0.5 rounded-full font-medium"
               style={{ background: '#FFF3E0', color: '#E65100' }}>Meteorological</span>
           </div>
           <div className="text-[12px] text-text-light mb-4">{createdStation.display_name}</div>
           <MetSensorsSection station={createdStation} />
           <button onClick={onClose}
-            className="w-full h-10 rounded-xl bg-navy text-white text-[12px] font-semibold border-none mt-4" style={{ fontSize: 12 }}>
+            className="w-full h-10 rounded-xl bg-navy text-white text-[12px] font-medium border-none mt-4" style={{ fontSize: 12 }}>
             Done
           </button>
         </div>
@@ -248,8 +247,8 @@ function StationSheet({ station, onClose, onSaved }) {
             <div className="flex items-center justify-between gap-2 mt-2 px-3 py-2 rounded-lg bg-surface text-[12px] text-text-dark">
               <span>Discard your changes?</span>
               <span className="flex gap-3 shrink-0">
-                <button onClick={() => setConfirmDiscard(false)} className="bg-transparent border-none p-0 font-semibold text-text-light" style={{ fontSize: 12 }}>Keep editing</button>
-                <button onClick={onClose} className="bg-transparent border-none p-0 font-semibold text-navy" style={{ fontSize: 12 }}>Discard</button>
+                <button onClick={() => setConfirmDiscard(false)} className="bg-transparent border-none p-0 font-medium text-text-light" style={{ fontSize: 12 }}>Keep editing</button>
+                <button onClick={onClose} className="bg-transparent border-none p-0 font-medium text-navy" style={{ fontSize: 12 }}>Discard</button>
               </span>
             </div>
           )}
@@ -324,7 +323,7 @@ function StationSheet({ station, onClose, onSaved }) {
             <>
               <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-surface">
                 <div>
-                  <div className="text-[12px] font-semibold text-text-dark">This station is a barologger</div>
+                  <div className="text-[12px] font-medium text-text-dark">This station is a barologger</div>
                   <div className="text-[10px] text-text-light">Barologgers provide atmospheric pressure compensation for level loggers</div>
                 </div>
                 <button
@@ -367,7 +366,7 @@ function StationSheet({ station, onClose, onSaved }) {
                         <button
                           type="button"
                           onClick={() => setNestedBarologger(true)}
-                          className="text-[11px] font-semibold text-navy border-none bg-transparent px-0" style={{ fontSize: 11 }}>
+                          className="text-[11px] font-medium text-navy border-none bg-transparent px-0" style={{ fontSize: 11 }}>
                           + New barologger
                         </button>
                       </div>
@@ -383,7 +382,7 @@ function StationSheet({ station, onClose, onSaved }) {
                         <button
                           type="button"
                           onClick={() => setNestedBarologger(true)}
-                          className="shrink-0 text-[11px] font-semibold text-navy border-none bg-transparent px-0 whitespace-nowrap" style={{ fontSize: 11 }}>
+                          className="shrink-0 text-[11px] font-medium text-navy border-none bg-transparent px-0 whitespace-nowrap" style={{ fontSize: 11 }}>
                           + New
                         </button>
                       </div>
@@ -453,7 +452,7 @@ function StationSheet({ station, onClose, onSaved }) {
           {!isNew && (
             <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-surface">
               <div>
-                <div className="text-[12px] font-semibold text-text-dark">Active</div>
+                <div className="text-[12px] font-medium text-text-dark">Active</div>
                 <div className="text-[10px] text-text-light">Inactive stations are hidden from technicians</div>
               </div>
               <button
@@ -483,11 +482,11 @@ function StationSheet({ station, onClose, onSaved }) {
 
         <div className="flex gap-2 mt-4">
           <button onClick={requestClose} disabled={saving}
-            className="flex-1 h-10 border-[1.5px] border-border rounded-xl bg-white text-text-med text-[12px] font-semibold" style={{ fontSize: 12 }}>
+            className="flex-1 h-10 border-[1.5px] border-border rounded-xl bg-white text-text-med text-[12px] font-medium" style={{ fontSize: 12 }}>
             Cancel
           </button>
           <button onClick={handleSave} disabled={saving}
-            className="flex-1 h-10 rounded-xl bg-navy text-white text-[12px] font-semibold border-none" style={{ fontSize: 12 }}>
+            className="flex-1 h-10 rounded-xl bg-navy text-white text-[12px] font-medium border-none" style={{ fontSize: 12 }}>
             {saving ? 'Saving…' : isNew ? 'Add station' : 'Save changes'}
           </button>
         </div>
@@ -559,9 +558,9 @@ function InstrumentsSection({ station }) {
   return (
     <div style={{ marginTop: 16 }}>
       <div className="flex items-center justify-between mb-2">
-        <div className="text-[12px] font-semibold text-text-dark">Instrument history</div>
+        <div className="text-[12px] font-medium text-text-dark">Instrument history</div>
         <button onClick={() => setShowForm(v => !v)}
-          className="text-[11px] font-semibold text-navy border-none bg-transparent p-0" style={{ fontSize: 11 }}>
+          className="text-[11px] font-medium text-navy border-none bg-transparent p-0" style={{ fontSize: 11 }}>
           {showForm ? 'Cancel' : '+ Record change'}
         </button>
       </div>
@@ -586,7 +585,7 @@ function InstrumentsSection({ station }) {
                   onChange={e => setMmPerTip(e.target.value)}
                   placeholder="mm per tip (e.g. 0.254)"
                   className={`field-input w-full ${mmPerTip ? 'field-input--active' : ''}`} style={{ height: 36, paddingRight: 60 }} />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">mm/tip</span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">mm/tip</span>
               </div>
             )}
             <select value={visitId} onChange={e => setVisitId(e.target.value)}
@@ -616,11 +615,11 @@ function InstrumentsSection({ station }) {
         if (!rows.length) return null;
         return (
           <div key={type} className="mb-3">
-            <div className="text-[11px] font-semibold text-text-light uppercase mb-1">{type === 'raingauge' ? 'Raingauge' : 'Datalogger'}</div>
+            <div className="text-[11px] font-medium text-text-light mb-1">{type === 'raingauge' ? 'Raingauge' : 'Datalogger'}</div>
             {rows.map(r => (
               <div key={r.id} className="flex items-start justify-between py-1.5 border-b border-border last:border-0">
                 <div>
-                  <div className="text-[12px] font-semibold text-text-dark">{sensorIdentity(r)}
+                  <div className="text-[12px] font-medium text-text-dark">{sensorIdentity(r)}
                     {r.mm_per_tip && <span className="ml-2 text-[11px] font-normal text-text-light">{r.mm_per_tip} mm/tip</span>}
                   </div>
                   <div className="text-[11px] text-text-light">
@@ -729,9 +728,9 @@ function MetSensorsSection({ station }) {
   return (
     <div style={{ marginTop: 16 }}>
       <div className="flex items-center justify-between mb-2">
-        <div className="text-[12px] font-semibold text-text-dark">Station sensors</div>
+        <div className="text-[12px] font-medium text-text-dark">Station sensors</div>
         <button onClick={() => { setShowForm(v => !v); setError(null); setSaveState('idle'); }}
-          className="text-[11px] font-semibold text-navy border-none bg-transparent p-0" style={{ fontSize: 11 }}>
+          className="text-[11px] font-medium text-navy border-none bg-transparent p-0" style={{ fontSize: 11 }}>
           {showForm ? 'Cancel' : '+ Add sensor'}
         </button>
       </div>
@@ -774,7 +773,7 @@ function MetSensorsSection({ station }) {
                   placeholder="Sensitivity value"
                   className={`field-input w-full ${sensitivity !== '' ? 'field-input--active' : ''}`}
                   style={{ height: 36, paddingRight: 80 }} />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-text-light pointer-events-none">
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">
                   µV/(W·m⁻²)
                 </span>
               </div>
@@ -792,7 +791,7 @@ function MetSensorsSection({ station }) {
             {error && <div className="text-[11px] text-error">{error}</div>}
 
             <button onClick={handleSave} disabled={!canSave || saveState === 'saving'}
-              className="w-full h-10 rounded-xl text-white text-[12px] font-semibold border-none transition-colors"
+              className="w-full h-10 rounded-xl text-white text-[12px] font-medium border-none transition-colors"
               style={{ fontSize: 12, background: canSave ? 'var(--color-navy)' : '#BDBDBD' }}>
               {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Error — retry' : 'Add to station'}
             </button>
@@ -809,7 +808,7 @@ function MetSensorsSection({ station }) {
       {sensors?.map(s => (
         <div key={s.id} className="flex items-start justify-between py-1.5 border-b border-border last:border-0">
           <div>
-            <div className="text-[12px] font-semibold text-text-dark">
+            <div className="text-[12px] font-medium text-text-dark">
               {s.label}
               {sensorIdentity(s) && <span className="ml-2 text-[11px] font-normal text-text-light">{sensorIdentity(s)}</span>}
             </div>
@@ -836,7 +835,7 @@ function MetSensorsSection({ station }) {
         <div className="mt-2">
           <button
             onClick={toggleHistory}
-            className="text-[11px] font-semibold text-navy bg-transparent border-none p-0" style={{ fontSize: 11 }}>
+            className="text-[11px] font-medium text-navy bg-transparent border-none p-0" style={{ fontSize: 11 }}>
             {historyOpen ? '▾ Hide deployment history' : '▸ Show deployment history'}
           </button>
           {historyOpen && (
@@ -846,9 +845,9 @@ function MetSensorsSection({ station }) {
               {history?.map((h, i) => (
                 <div key={h.id} className="px-3 py-2 border-b border-border last:border-0" style={{ background: i % 2 === 0 ? 'transparent' : 'var(--color-surface)' }}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-text-dark">{h.label}</span>
+                    <span className="text-[11px] font-medium text-text-dark">{h.label}</span>
                     <span className="text-[10px] text-text-light shrink-0">
-                      {h.effective_to ? 'Retired' : <span className="text-success font-semibold">Active</span>}
+                      {h.effective_to ? 'Retired' : <span className="text-success font-medium">Active</span>}
                     </span>
                   </div>
                   {sensorIdentity(h) && <div className="text-[10px] text-text-light">{sensorIdentity(h)}</div>}
@@ -895,7 +894,7 @@ function LinkBarologgerSheet({ barologger, stations, onClose, onLinked }) {
       <div className="back-sheet">
         <div className="text-[13px] font-bold text-text-dark mb-1">Link barologger</div>
         <div className="text-[11px] text-text-light mb-4">
-          Select a level logger station to link <span className="font-semibold">{barologger.display_name}</span> to.
+          Select a level logger station to link <span className="font-medium">{barologger.display_name}</span> to.
         </div>
         {unlinked.length === 0 ? (
           <div className="text-[12px] text-text-light py-4 text-center">All level logger stations already have a barologger linked.</div>
@@ -906,7 +905,7 @@ function LinkBarologgerSheet({ barologger, stations, onClose, onLinked }) {
                 onClick={() => setSelected(s)}
                 className={`w-full text-left px-3 py-2.5 rounded-xl border text-[12px] transition-colors ${
                   selected?.id === s.id
-                    ? 'border-navy bg-navy/5 font-semibold text-text-dark'
+                    ? 'border-navy bg-navy/5 font-medium text-text-dark'
                     : 'border-border text-text-med'
                 }`} style={{ fontSize: 12 }}>
                 {s.display_name}
@@ -918,13 +917,13 @@ function LinkBarologgerSheet({ barologger, stations, onClose, onLinked }) {
         {error && <div className="text-[11px] text-error mb-2">{error}</div>}
         <div className="flex gap-2">
           <button onClick={onClose} disabled={saving}
-            className="flex-1 h-10 border-[1.5px] border-border rounded-xl bg-white text-text-med text-[12px] font-semibold" style={{ fontSize: 12 }}>
+            className="flex-1 h-10 border-[1.5px] border-border rounded-xl bg-white text-text-med text-[12px] font-medium" style={{ fontSize: 12 }}>
             Skip
           </button>
           {unlinked.length > 0 && (
             <button onClick={handleLink} disabled={!selected || saving}
               style={{ fontSize: 12, opacity: (!selected || saving) ? 0.4 : 1 }}
-              className="flex-1 h-10 rounded-xl bg-navy text-white text-[12px] font-semibold border-none">
+              className="flex-1 h-10 rounded-xl bg-navy text-white text-[12px] font-medium border-none">
               {saving ? 'Linking…' : 'Link'}
             </button>
           )}
@@ -964,11 +963,11 @@ function DeactivateSheet({ station, onClose, onDeactivated }) {
         {error && <div className="text-[12px] text-error mb-3">{error}</div>}
         <div className="flex gap-2.5">
           <button onClick={onClose} disabled={saving}
-            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold" style={{ fontSize: 13 }}>
+            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium" style={{ fontSize: 13 }}>
             Cancel
           </button>
           <button onClick={handleConfirm} disabled={saving}
-            className="flex-1 h-12 rounded-xl text-white text-sm font-semibold border-none"
+            className="flex-1 h-12 rounded-xl text-white text-sm font-medium border-none"
             style={{ fontSize: 13, background: 'var(--color-error)' }}>
             {saving ? 'Deactivating…' : 'Deactivate'}
           </button>
@@ -1056,8 +1055,7 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
               style={{ fontSize: 13,
                 borderColor: selected === '' ? 'var(--color-navy)' : 'var(--color-border)',
                 background:  selected === '' ? '#EAF0FB' : 'white',
-                fontWeight:  selected === '' ? 600 : 400,
-              }}
+                fontWeight:  selected === '' ? 600 : 400 }}
             >
               Unassigned
             </button>
@@ -1070,8 +1068,7 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
               style={{ fontSize: 13,
                 borderColor: String(selected) === String(u.id) ? 'var(--color-navy)' : 'var(--color-border)',
                 background:  String(selected) === String(u.id) ? '#EAF0FB' : 'white',
-                fontWeight:  String(selected) === String(u.id) ? 600 : 400,
-              }}
+                fontWeight:  String(selected) === String(u.id) ? 600 : 400 }}
             >
               <div className="text-text-dark">{u.full_name}</div>
               <div className="text-[11px] text-text-light">{u.email}</div>
@@ -1089,7 +1086,7 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
 
         {selectedUser && (
           <div className="text-[11px] text-text-light mb-2">
-            Selected: <span className="font-semibold text-text-dark">{selectedUser.full_name}</span>
+            Selected: <span className="font-medium text-text-dark">{selectedUser.full_name}</span>
           </div>
         )}
 
@@ -1097,11 +1094,11 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
 
         <div className="flex gap-2.5">
           <button onClick={onClose} disabled={saving}
-            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold" style={{ fontSize: 13 }}>
+            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium" style={{ fontSize: 13 }}>
             Cancel
           </button>
           <button onClick={handleSave} disabled={saving}
-            className="flex-1 h-12 rounded-xl bg-navy text-white text-sm font-semibold border-none" style={{ fontSize: 13 }}>
+            className="flex-1 h-12 rounded-xl bg-navy text-white text-sm font-medium border-none" style={{ fontSize: 13 }}>
             {saving ? 'Saving…' : 'Save'}
           </button>
         </div>
@@ -1146,7 +1143,7 @@ function CoverageSheet({ station, onClose }) {
           >✕</button>
         </div>
 
-        <div className="text-[11px] font-bold text-text-light uppercase tracking-wide px-5 pb-2 shrink-0">
+        <div className="text-[11px] font-medium text-text-light px-5 pb-2 shrink-0">
           Data Coverage
         </div>
 
@@ -1173,7 +1170,7 @@ function CoverageSheet({ station, onClose }) {
                     style={{ borderBottom: i < coverage.length - 1 ? '1px solid var(--color-surface-dark)' : 'none' }}
                   >
                     <div className="flex items-center justify-between mb-1">
-                      <span className="text-[12px] font-semibold text-text-dark">
+                      <span className="text-[12px] font-medium text-text-dark">
                         {meta.icon} {meta.label}
                       </span>
                       <span className="text-[11px] text-text-light">
@@ -1195,6 +1192,7 @@ function CoverageSheet({ station, onClose }) {
 }
 
 export default function StationRegistry() {
+  const { family } = useStream();
   const [stations,         setStations]         = useState([]);
   const [loading,          setLoading]          = useState(true);
   const [error,            setError]            = useState(null);
@@ -1239,7 +1237,8 @@ export default function StationRegistry() {
     setStations(prev => prev.map(s => s.id === saved.id ? { ...s, ...saved } : s));
   }
 
-  const displayed = showInactive ? stations : stations.filter(s => s.active);
+  const inStream  = family ? stations.filter(s => s.data_family === family) : stations;
+  const displayed = showInactive ? inStream : inStream.filter(s => s.active);
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
@@ -1249,7 +1248,7 @@ export default function StationRegistry() {
       <div className="shrink-0 px-4 py-2 flex items-center justify-between"
         style={{ borderBottom: '1px solid var(--color-border)' }}>
         <span className="text-[12px] text-text-med">
-          {stations.filter(s => !s.active).length} inactive
+          {inStream.filter(s => !s.active).length} inactive
         </span>
         <label className="flex items-center gap-2 cursor-pointer">
           <span className="text-[12px] text-text-med">Show inactive</span>
@@ -1304,7 +1303,7 @@ export default function StationRegistry() {
                     {station.last_visited_at && (
                       <> · Last: {formatDate(station.last_visited_at)}</>
                     )}
-                    <span className={`ml-1 font-semibold ${station.assigned_technician_name ? 'text-blue' : 'text-warning'}`}>
+                    <span className={`ml-1 font-medium ${station.assigned_technician_name ? 'text-blue' : 'text-warning'}`}>
                       · {station.assigned_technician_name ?? 'Unassigned'}
                     </span>
                   </div>
@@ -1317,7 +1316,7 @@ export default function StationRegistry() {
                       ...(station.active ? [{ label: 'Deactivate', onClick: () => setDeactivateTarget(station) }] : []),
                     ].map(btn => (
                       <button key={btn.label} onClick={btn.onClick}
-                        className="font-semibold"
+                        className="font-medium"
                         style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
                                  background: 'white', color: '#374151', border: '1px solid var(--color-border)' }}>
                         {btn.label}
@@ -1341,7 +1340,8 @@ export default function StationRegistry() {
         )}
       </main>
 
-      <Fab label="Add station" onPress={() => setEditTarget(null)} />
+      {/* A new station starts in the current stream's family */}
+      <Fab label="Add station" onPress={() => setEditTarget(family ? { data_family: family } : null)} />
 
       {editTarget !== undefined && (
         <StationSheet

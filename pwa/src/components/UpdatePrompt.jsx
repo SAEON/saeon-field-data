@@ -33,8 +33,7 @@ export default function UpdatePrompt() {
         onClick={() => updateServiceWorker(true)}
         style={{
           background: '#fff', color: '#0D1B2E', border: 'none', borderRadius: 8,
-          height: 32, padding: '0 12px', fontSize: 12, fontWeight: 700, flexShrink: 0,
-        }}
+          height: 32, padding: '0 12px', fontSize: 12, fontWeight: 700, flexShrink: 0 }}
       >
         Update
       </button>

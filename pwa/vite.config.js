@@ -2,9 +2,15 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { execSync } from 'node:child_process';
+
+// Shown in analytics so reports can be tied to the build that sent them
+let build = new Date().toISOString().slice(0, 10);
+try { build += '-' + execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { /* not a git checkout */ }
 
 export default defineConfig({
   base: '/fds/',
+  define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify(build) },
   server: {
     host: '0.0.0.0',
     proxy: {

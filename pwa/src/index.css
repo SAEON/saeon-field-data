@@ -31,13 +31,21 @@ body {
 }
 
 /* ── Resets ───────────────────────────────────────────────────────────────── */
-button, input, select, textarea {
-  font-family: inherit;
-  font-size: inherit;
+/* Buttons: in the base layer, so a button's own text-size class (e.g. text-[12px]) takes effect.
+   Unlayered, this rule used to override every size class on buttons. */
+@layer base {
+  button {
+    font-family: inherit;
+    font-size: inherit;
+    cursor: pointer;
+  }
 }
 
-button {
-  cursor: pointer;
+/* Form fields keep the inherited size unless a size is set directly: 16px stops iPhones zooming in
+   when a field is tapped. */
+input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
 }
 
 /* ── Focus ring — keyboard nav only ──────────────────────────────────────── */
@@ -117,7 +125,7 @@ button {
   border-radius: 6px;
   padding: 2px 7px;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* ── Filter chip ──────────────────────────────────────────────────────────── */
@@ -130,7 +138,7 @@ button {
   background: white;
   color: var(--color-text-light);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -259,13 +267,13 @@ button {
   border-color: var(--color-blue);
   background: var(--color-blue-light);
   color: var(--color-blue-dark);
-  font-weight: 600;
+  font-weight: 500;
 }
 .note-chip[data-danger="true"][data-selected="true"] {
   border-color: var(--color-error);
   background: var(--color-error-light);
   color: var(--color-error);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* ── Notes textarea ───────────────────────────────────────────────────────── */
@@ -324,7 +332,7 @@ button {
   border: none;
   border-radius: 14px;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -406,7 +414,7 @@ button {
 /* ── Format label badge ───────────────────────────────────────────────────── */
 .format-label {
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--fmt-bg, var(--color-surface));
@@ -424,7 +432,7 @@ button {
   border-radius: 6px;
   padding: 3px 8px;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* ── File action buttons (remove / retry) ─────────────────────────────────── */
@@ -516,7 +524,7 @@ button {
   border: none;
   color: var(--color-text-light);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
   transition: color 0.15s;
 }
 .tab-btn[data-active="true"] {
@@ -540,7 +548,7 @@ button {
   color: white;
   border-radius: 8px;
   font-size: 9px;
-  font-weight: 700;
+  font-weight: 500;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -556,7 +564,7 @@ button {
   background: white;
   color: var(--color-text-light);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 .visit-section-btn[data-active="true"] {
@@ -647,11 +655,14 @@ button {
 @media (min-width: 1024px) {
 
   /* ── Sidebar brand ───────────────────────────────── */
+  /* Exactly the height of the page header (h-14 = 3.5rem), so its bottom line meets the header's edge */
   .sidebar-brand {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 20px 16px 16px;
+    height: 3.5rem;
+    padding: 0 16px;
+    box-sizing: border-box;
     border-bottom: 1px solid var(--color-surface-dark);
     margin-bottom: 8px;
     flex-shrink: 0;
@@ -742,13 +753,6 @@ button {
     height: 10px;
   }
 
-  /* ── History visit list: 2-col grid on desktop ────── */
-  .history-list {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    align-content: start;
-  }
 }
 
 /* =============================================================================
@@ -773,4 +777,114 @@ button {
     justify-content: center;
     padding: 12px 8px;
   }
+}
+
+/* ── Compact list (History visits and overdue stations) ───────────────────── */
+.compact-list {
+  background: white;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.compact-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  background: white;
+  border: none;
+  border-top: 1px solid var(--color-border);
+  text-align: left;
+  cursor: pointer;
+}
+.compact-row:first-child { border-top: none; }
+.compact-row:hover { background: var(--color-surface); }
+.compact-row:focus-visible { outline: 2px solid var(--color-navy); outline-offset: -2px; }
+.compact-date {
+  width: 34px;
+  flex-shrink: 0;
+  text-align: center;
+}
+
+/* ── Visit detail sheet (History) ──────────────────────────────────────────── */
+.detail-panel {
+  background: white;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--color-border);
+}
+.detail-row:first-child { border-top: none; }
+.detail-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 1px;
+  margin: 0;
+  background: var(--color-border);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.detail-facts > div { background: white; padding: 8px 12px; }
+.detail-facts dt { font-size: 11px; color: var(--color-text-light); }
+.detail-facts dd { margin: 2px 0 0; font-size: 13px; font-weight: 700; color: var(--color-text-dark); }
+.detail-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  font-size: 12px;
+  color: var(--color-text-dark);
+}
+.detail-link-btn {
+  background: transparent;
+  border: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-navy);
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+/* ── Home: desktop sidebar column with the brand, matching the stream screens ── */
+.home-sidebar { display: none; }
+@media (min-width: 1024px) {
+  .home-sidebar {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: var(--sidebar-width);
+    background: white;
+    border-right: 1.5px solid var(--color-surface-dark);
+    box-shadow: 2px 0 12px rgba(13, 27, 46, 0.06);
+    z-index: 40;
+  }
+  .home-layout { padding-left: var(--sidebar-width); }
+}
+
+/* ── Home: Needs attention as a right-hand column on wide screens ─────────── */
+.home-columns { display: flex; flex-direction: column; gap: 16px; }
+.home-columns .home-aside { order: -1; }          /* narrow screens: first, above the streams */
+@media (min-width: 1024px) {
+  .home-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 20px;
+    align-items: start;
+  }
+  .home-columns .home-aside { order: 0; position: sticky; top: 16px; }
 }

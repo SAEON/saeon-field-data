@@ -1,55 +1,29 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import { useOutboxStatus } from '../hooks/useSyncEngine.js';
-import { calibrationSensorIdentity, sensorIdentity } from '../utils/sensorIdentity.js';
-import { offsetText } from '../utils/calibration.js';
 import { useHasDraft } from '../hooks/useDraftVisit.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import SyncQueue from './SyncQueue.jsx';
 import ProfileButton from '../auth/ProfileSheet.jsx';
-import { getDashboardStations, getFilesWithErrors, deleteFile, getStationCalibrationHistory, getCalibrationReview, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping } from '../services/api.js';
-import UserManagement    from './UserManagement.jsx';
+import { getFilesWithErrors, deleteFile, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping } from '../services/api.js';
 import DataTab from './DataTab.jsx';
 import StationRegistry   from './StationRegistry.jsx';
 import HistoryTab        from './HistoryTab.jsx';
-import { FieldApp }      from '../App.jsx';
+import AnalyticsTab      from './AnalyticsTab.jsx';
+import { FieldApp, HomeNavButton } from '../App.jsx';
+import { useStream } from '../stream/StreamContext.jsx';
+import HeaderTitle from '../components/HeaderTitle.jsx';
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
-function AppBar({ title, subtitle }) {
+function AppBar({ title, subtitle, streamScoped = true }) {
   return (
     <header className="bg-navy h-14 flex items-center px-4 sticky top-0 z-50 shrink-0">
       <div className="w-10" />
-      <div className="flex-1 text-center px-2">
-        <div className="text-white text-[17px] font-bold truncate leading-tight">{title}</div>
-        {subtitle && <div className="text-white text-[11px] opacity-60 leading-tight">{subtitle}</div>}
-      </div>
+      <HeaderTitle title={title} subtitle={subtitle} streamScoped={streamScoped} />
       <ProfileButton />
     </header>
   );
-}
-
-function FamilyBadge({ family }) {
-  const LABELS = {
-    groundwater: 'Groundwater',
-    rainfall:    'Rainfall',
-    met:         'Meteorological',
-    other:       'Other',
-  };
-  return (
-    <span style={{
-      fontSize: 10, fontWeight: 700, padding: '2px 6px',
-      borderRadius: 4, background: 'var(--color-surface-dark)', color: 'var(--color-text-med)',
-    }}>
-      {LABELS[family] || LABELS.other}
-    </span>
-  );
-}
-
-
-function formatDate(iso) {
-  if (!iso) return 'Never';
-  return new Date(iso).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function formatDateTime(iso) {
@@ -58,198 +32,6 @@ function formatDateTime(iso) {
     day: 'numeric', month: 'short', year: 'numeric',
     hour: '2-digit', minute: '2-digit',
   });
-}
-
-// ── Calibration history panel (met stations) ──────────────────────────────────
-
-const CAL_PARAM_UNIT = { temperature: '°C', humidity: '%', pressure: ' hPa' };
-
-const CAL_ACTION_LABEL = { passed: 'Passed', offset_applied: 'Offset applied', raw_kept: 'Raw values kept', replace_sensor: 'Replace sensor' };
-
-function CalibrationHistoryPanel({ stationId }) {
-  const [records, setRecords] = useState(null);
-  const [review,  setReview]  = useState([]);
-  const [error,   setError]   = useState(null);
-
-  useEffect(() => {
-    getStationCalibrationHistory(stationId)
-      .then(setRecords)
-      .catch(() => setError('Failed to load calibration history'));
-    getCalibrationReview(stationId).then(setReview).catch(() => {});
-  }, [stationId]);
-
-  if (error)   return <div className="text-[11px] text-error px-3 py-2">{error}</div>;
-  if (!records) return <div className="text-[11px] text-text-light px-3 py-2">Loading…</div>;
-  if (records.length === 0) return <div className="text-[11px] text-text-light px-3 py-2">No calibration checks recorded yet.</div>;
-
-  return (
-    <>
-    {review.length > 0 && (
-      <div className="rounded-lg px-3 py-2 mt-2" style={{ border: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
-        <div className="text-[10px] font-semibold text-text-light uppercase tracking-wide mb-1">Review recommended</div>
-        {review.map(f => (
-          <div key={`${f.station_sensor_id}:${f.parameter}`} className="text-[11px] text-text-dark py-0.5">
-            <span className="font-semibold">{f.sensor_label}</span>
-            {sensorIdentity(f) && <span className="text-text-light"> ({sensorIdentity(f)})</span>}
-            <span className="capitalize text-text-light"> · {f.parameter}</span> — {f.reason}
-          </div>
-        ))}
-      </div>
-    )}
-    <div className="rounded-lg overflow-hidden mt-2" style={{ border: '1px solid var(--color-border)' }}>
-      {records.map((r, i) => {
-        const unit      = CAL_PARAM_UNIT[r.parameter] ?? '';
-        const outcomeLabel = CAL_ACTION_LABEL[r.action_taken] ?? (r.within_tolerance === false ? 'Out of tolerance' : 'Passed');
-        const calDate = r.calibration_date
-          ? new Date(r.calibration_date).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })
-          : '—';
-        return (
-          <div key={r.id} className="px-3 py-2 border-b border-border last:border-0"
-            style={{ background: i % 2 === 0 ? 'transparent' : 'var(--color-surface)' }}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-[11px] font-semibold text-text-dark">{r.sensor_label}</span>
-                <span className="text-[10px] text-text-light ml-1.5 capitalize">{r.parameter}</span>
-                {calibrationSensorIdentity(r) && <span className="text-[10px] text-text-light ml-1.5">{calibrationSensorIdentity(r)}</span>}
-              </div>
-              <span className="text-[10px] font-bold shrink-0 px-1.5 py-0.5 rounded-full"
-                style={{ background: 'var(--color-surface-dark)', color: 'var(--color-text-med)' }}>
-                {outcomeLabel}
-              </span>
-            </div>
-            <div className="text-[10px] text-text-light mt-0.5 flex flex-wrap gap-x-2">
-              {r.as_found_error != null && (
-                <span>Error: {r.as_found_error >= 0 ? '+' : ''}{Number(r.as_found_error).toFixed(3)}{unit}</span>
-              )}
-              {r.raw_error != null && r.offset_before != null && Number(r.offset_before) !== 0 && (
-                <span>Without offset: {r.raw_error >= 0 ? '+' : ''}{Number(r.raw_error).toFixed(3)}{unit}</span>
-              )}
-              {offsetText(r, unit) && <span>{offsetText(r, unit)}</span>}
-              <span>{r.kit_label} {r.transfer_std_model} (S/N: {r.transfer_std_serial})</span>
-            </div>
-            <div className="text-[10px] text-text-light mt-0.5">
-              {calDate}
-              {r.technician_name && <span className="ml-1">· <span className="font-medium text-text-dark">{r.technician_name}</span></span>}
-            </div>
-            {r.remarks && (
-              <div className="text-[10px] mt-0.5 italic" style={{ color: '#E53935' }}>Remarks: {r.remarks}</div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-    </>
-  );
-}
-
-// ── Network tab ──────────────────────────────────────────────────────────────
-
-function stationHealth(daysSince, frequency) {
-  if (daysSince == null) return { label: 'Never visited', overdue: true };
-  const ratio = daysSince / frequency;
-  if (ratio >= 1)    return { label: 'Overdue',   overdue: true };
-  if (ratio >= 0.75) return { label: 'Due soon',  overdue: false };
-  return { label: 'Current', overdue: false };
-}
-
-function NetworkTab() {
-  const [stations,       setStations]       = useState([]);
-  const [loading,        setLoading]        = useState(true);
-  const [error,          setError]          = useState(null);
-  const [calOpenId,      setCalOpenId]      = useState(null);
-
-  const load = useCallback(() => {
-    getDashboardStations()
-      .then(d => { setStations(d); setError(null); })
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-  useOnReconnect(load);
-
-  const overdue  = stations.filter(s => { const l = stationHealth(s.days_since_visit, s.visit_frequency_days).label; return l === 'Overdue' || l === 'Never visited'; }).length;
-  const dueSoon  = stations.filter(s => stationHealth(s.days_since_visit, s.visit_frequency_days).label === 'Due soon').length;
-  const current  = stations.filter(s => stationHealth(s.days_since_visit, s.visit_frequency_days).label === 'Current').length;
-
-  return (
-    <div className="flex flex-col flex-1 overflow-hidden">
-      <AppBar title="Network" subtitle={`${stations.length} stations`} />
-
-      <main className="flex-1 overflow-y-auto w-full max-w-[var(--max-width)] mx-auto">
-        {loading && (
-          <div className="flex items-center justify-center h-40 text-text-light text-sm">Loading…</div>
-        )}
-        {!loading && error && (
-          <div className="mx-4 mt-4 p-4 bg-warning-light rounded-xl text-[13px] text-warning">{error}</div>
-        )}
-        {!loading && !error && (
-          <>
-            {/* Summary pills */}
-            <div className="flex gap-2 px-4 pt-4 pb-2">
-              {[
-                { label: 'Overdue',  count: overdue,  red: true  },
-                { label: 'Due soon', count: dueSoon,  red: false },
-                { label: 'Current',  count: current,  red: false },
-              ].map(p => (
-                <div key={p.label} className="flex-1 rounded-xl px-3 py-2 text-center"
-                  style={{
-                    background: p.red && p.count > 0 ? '#FEF2F2' : 'var(--color-surface-dark)',
-                    border: `1px solid ${p.red && p.count > 0 ? '#FECACA' : 'var(--color-border)'}`,
-                  }}>
-                  <div className="text-[20px] font-black" style={{ color: p.red && p.count > 0 ? '#DC2626' : 'var(--color-text-dark)' }}>{p.count}</div>
-                  <div className="text-[10px] font-semibold" style={{ color: p.red && p.count > 0 ? '#DC2626' : 'var(--color-text-light)' }}>{p.label}</div>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex flex-col gap-2 px-4 pb-6">
-              {stations.map(station => {
-                const h = stationHealth(station.days_since_visit, station.visit_frequency_days);
-                return (
-                  <div key={station.id} className="bg-white rounded-2xl px-4 py-3"
-                    style={{ border: '1px solid var(--color-border)', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-                      <div className="flex items-start justify-between gap-2 mb-1">
-                        <div className="min-w-0">
-                          <div className="text-[13px] font-bold text-text-dark truncate">{station.display_name}</div>
-                          <div className="text-[11px] text-text-light">{station.region ?? 'No region'}</div>
-                        </div>
-                        <FamilyBadge family={station.data_family} />
-                      </div>
-                      <div className="text-[11px] text-text-light mt-1">
-                        {station.last_visited_at == null
-                          ? <span className="font-medium" style={{ color: '#DC2626' }}>{h.label}</span>
-                          : <>
-                              Last visit: {formatDate(station.last_visited_at)}
-                              {station.days_since_visit != null && <> · {station.days_since_visit}d ago</>}
-                              {' · '}<span className="font-medium" style={{ color: h.overdue ? '#DC2626' : 'var(--color-text-dark)' }}>{h.label}</span>
-                            </>
-                        }
-                      </div>
-                      {station.data_family === 'met' && (
-                        <div className="mt-2 pt-2" style={{ borderTop: '1px solid var(--color-border)' }}>
-                          <button
-                            onClick={() => setCalOpenId(id => id === station.id ? null : station.id)}
-                            className="font-semibold"
-                            style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
-                                     background: 'white', color: '#374151', border: '1px solid var(--color-border)' }}
-                          >
-                            {calOpenId === station.id ? '▾ Hide calibration history' : '▸ Calibration history'}
-                          </button>
-                          {calOpenId === station.id && (
-                            <CalibrationHistoryPanel stationId={station.id} />
-                          )}
-                        </div>
-                      )}
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </main>
-    </div>
-  );
 }
 
 // ── Errors tab ────────────────────────────────────────────────────────────────
@@ -284,7 +66,7 @@ function ConfirmDeleteSheet({ file, onClose, onDeleted }) {
         </div>
         <div className="px-3 py-2 rounded-xl mb-4"
           style={{ background: '#FFF3E0', border: '1px solid #FFE0B2' }}>
-          <div className="text-[11px] font-semibold text-warning mb-0.5">Parse error</div>
+          <div className="text-[11px] font-medium text-warning mb-0.5">Parse error</div>
           <div className="text-[11px] text-text-med font-mono leading-relaxed break-words">
             {file.parse_error ?? 'Unknown error'}
           </div>
@@ -292,12 +74,12 @@ function ConfirmDeleteSheet({ file, onClose, onDeleted }) {
         {error && <div className="text-[12px] text-error mb-3">{error}</div>}
         <div className="flex gap-2.5">
           <button onClick={onClose} disabled={deleting}
-            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-semibold"
+            className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium"
             style={{ fontSize: 13 }}>
             Cancel
           </button>
           <button onClick={handleDelete} disabled={deleting}
-            className="flex-1 h-12 rounded-xl text-white text-sm font-semibold border-none"
+            className="flex-1 h-12 rounded-xl text-white text-sm font-medium border-none"
             style={{ fontSize: 13, background: 'var(--color-error)' }}>
             {deleting ? 'Deleting…' : 'Delete file'}
           </button>
@@ -308,7 +90,9 @@ function ConfirmDeleteSheet({ file, onClose, onDeleted }) {
 }
 
 export function ErrorsTab({ canDelete = true }) {
-  const [files,       setFiles]       = useState([]);
+  const { family } = useStream();
+  const [allFiles,    setFiles]       = useState([]);
+  const files = family ? allFiles.filter(f => !f.data_family || f.data_family === family) : allFiles;
   const [loading,     setLoading]     = useState(true);
   const [error,       setError]       = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -348,7 +132,7 @@ export function ErrorsTab({ canDelete = true }) {
         )}
         {!loading && !error && files.length === 0 && (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-center px-8">
-            <div className="text-[13px] font-semibold text-text-dark">No errors</div>
+            <div className="text-[13px] font-medium text-text-dark">No errors</div>
             <div className="text-[12px] text-text-light">All uploaded files have been parsed and processed successfully.</div>
           </div>
         )}
@@ -364,7 +148,7 @@ export function ErrorsTab({ canDelete = true }) {
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 mb-0.5">
                       <div className="text-[13px] font-bold text-text-dark truncate">{file.original_name}</div>
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0"
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0"
                         style={{ background: isRainfall ? '#E3F2FD' : '#FFEBEE', color: isRainfall ? '#1565C0' : '#C62828' }}>
                         {isRainfall ? 'Rainfall' : 'Parse'}
                       </span>
@@ -377,7 +161,7 @@ export function ErrorsTab({ canDelete = true }) {
                   {canDelete && (
                   <button
                     onClick={() => setDeleteTarget(file)}
-                    className="font-semibold shrink-0"
+                    className="font-medium shrink-0"
                     style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
                              background: '#FFEBEE', color: '#C62828', border: 'none' }}
                   >
@@ -413,8 +197,8 @@ export function ErrorsTab({ canDelete = true }) {
 const NODES = ['arid', 'efteon', 'fynbos', 'gfw', 'ndlovu'];
 const NODE_LABELS = { arid: 'Arid', efteon: 'EFTEON', fynbos: 'Fynbos', gfw: 'GFW', ndlovu: 'Ndlovu' };
 const PANEL_TABS = [
-  { id: 'phenomena', label: 'Phenomena'      },
   { id: 'pending',   label: 'Pending'        },
+  { id: 'phenomena', label: 'Phenomena'      },
   { id: 'active',    label: 'Active Mappings' },
 ];
 
@@ -540,10 +324,9 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
   }
 
   const thStyle = {
-    padding: '6px 8px', textAlign: 'left', fontSize: 10, fontWeight: 700,
-    color: 'var(--color-text-light)', textTransform: 'uppercase', letterSpacing: '0.05em',
-    borderBottom: '1.5px solid var(--color-border)', whiteSpace: 'nowrap', background: 'var(--color-surface)',
-  };
+    padding: '6px 8px', textAlign: 'left', fontSize: 10, fontWeight: 500,
+    color: 'var(--color-text-light)',
+    borderBottom: '1.5px solid var(--color-border)', whiteSpace: 'nowrap', background: 'var(--color-surface)' };
   const tdStyle = { padding: '6px 8px', fontSize: 12, borderBottom: '1px solid var(--color-border)', verticalAlign: 'middle' };
 
   return (
@@ -555,7 +338,7 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
         padding: '8px 12px', fontSize: 12, color: '#1A3A5C', lineHeight: 1.5,
       }}>
         These column names are recognised automatically in all future uploads.
-        {rows.length > 0 && <span style={{ marginLeft: 6, fontWeight: 600 }}>{rows.length} synonym{rows.length !== 1 ? 's' : ''} active.</span>}
+        {rows.length > 0 && <span style={{ marginLeft: 6, fontWeight: 500 }}>{rows.length} synonym{rows.length !== 1 ? 's' : ''} active.</span>}
         <span style={{ display: 'block', marginTop: 2, fontSize: 11, color: '#4A7AB5' }}>
           Use the node checkboxes to mark which SAEON research nodes use each synonym.
         </span>
@@ -585,10 +368,9 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
         <button
           onClick={() => downloadCSV(filtered)}
           style={{
-            fontSize: 11, fontWeight: 600, padding: '5px 12px', borderRadius: 8,
+            fontSize: 11, fontWeight: 500, padding: '5px 12px', borderRadius: 8,
             border: '1.5px solid var(--color-border)', background: 'var(--color-surface)',
-            color: 'var(--color-text-med)', cursor: 'pointer', whiteSpace: 'nowrap',
-          }}
+            color: 'var(--color-text-med)', cursor: 'pointer', whiteSpace: 'nowrap' }}
         >↓ Export CSV</button>
       </div>
 
@@ -663,20 +445,18 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                                 disabled={isSaving}
                                 onClick={() => onNodeSave(row)}
                                 style={{
-                                  fontSize: 10, fontWeight: 700, padding: '2px 10px', borderRadius: 6,
+                                  fontSize: 10, fontWeight: 500, padding: '2px 10px', borderRadius: 6,
                                   background: 'var(--color-navy)', color: 'white',
-                                  border: 'none', cursor: 'pointer', opacity: isSaving ? 0.6 : 1,
-                                }}
+                                  border: 'none', cursor: 'pointer', opacity: isSaving ? 0.6 : 1 }}
                               >{isSaving ? '…' : 'Save'}</button>
                             )}
                             <button
                               onClick={() => openReassign(row)}
                               style={{
-                                fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 6,
+                                fontSize: 10, fontWeight: 500, padding: '2px 8px', borderRadius: 6,
                                 background: 'transparent', color: 'var(--color-text-med)',
                                 border: '1px solid var(--color-border)',
-                                cursor: 'pointer',
-                              }}
+                                cursor: 'pointer' }}
                             >Reassign</button>
                           </div>
                         </td>
@@ -751,11 +531,10 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                                   disabled={!reassignSelId || reassignSelId === row.phenomenon_id || reassignSaving}
                                   onClick={() => handleReassign(row)}
                                   style={{
-                                    fontSize: 11, fontWeight: 700, padding: '5px 14px', borderRadius: 6,
+                                    fontSize: 11, fontWeight: 500, padding: '5px 14px', borderRadius: 6,
                                     background: (!reassignSelId || reassignSelId === row.phenomenon_id || reassignSaving) ? 'var(--color-border)' : 'var(--color-navy)',
                                     color: (!reassignSelId || reassignSelId === row.phenomenon_id || reassignSaving) ? 'var(--color-text-light)' : 'white',
-                                    border: 'none', cursor: (!reassignSelId || reassignSaving) ? 'not-allowed' : 'pointer',
-                                  }}
+                                    border: 'none', cursor: (!reassignSelId || reassignSaving) ? 'not-allowed' : 'pointer' }}
                                 >{reassignSaving ? 'Reassigning…' : 'Reassign'}</button>
                                 <button
                                   onClick={() => setReassigningId(null)}
@@ -863,7 +642,7 @@ const PHEN_TYPES = [
 
 const UNITS = [
   '°C', '%', 'hPa', 'W/m²', 'µW/cm²', 'm/s', '°', 'mm', 'm',
-  'm³/m³', 'µS/cm', 'mV', 'V', 'mm/hr', 'kPa', '-',
+  'm³/m³', 'µS/cm', 'mV', 'V', 'mm/hr', 'kPa', 'ppm', '-',
 ];
 
 const VAR_TYPES = [
@@ -967,11 +746,10 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
   }
 
   const thStyle = {
-    padding: '6px 12px', textAlign: 'left', fontSize: 10, fontWeight: 700,
-    color: 'var(--color-text-light)', textTransform: 'uppercase', letterSpacing: '0.05em',
+    padding: '6px 12px', textAlign: 'left', fontSize: 10, fontWeight: 500,
+    color: 'var(--color-text-light)',
     borderBottom: '1.5px solid var(--color-border)', background: 'var(--color-surface)',
-    whiteSpace: 'nowrap',
-  };
+    whiteSpace: 'nowrap' };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1016,10 +794,9 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
             URL.revokeObjectURL(a.href);
           }}
           style={{
-            fontSize: 11, fontWeight: 600, padding: '5px 12px', borderRadius: 8,
+            fontSize: 11, fontWeight: 500, padding: '5px 12px', borderRadius: 8,
             border: '1.5px solid var(--color-border)', background: 'var(--color-surface)',
-            color: 'var(--color-text-med)', cursor: 'pointer', whiteSpace: 'nowrap',
-          }}
+            color: 'var(--color-text-med)', cursor: 'pointer', whiteSpace: 'nowrap' }}
         >↓ Export CSV</button>
         <button
           onClick={() => { setShowAdd(v => !v); setAddErr(null); setAddForm(BLANK_ADD_FORM); }}
@@ -1027,8 +804,7 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
             fontSize: 12, fontWeight: 700, padding: '5px 14px', borderRadius: 8,
             border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', marginLeft: 'auto',
             background: showAdd ? 'var(--color-text-med)' : 'var(--color-navy)',
-            color: 'white',
-          }}
+            color: 'white' }}
         >{showAdd ? '✕ Cancel' : '+ Add Phenomenon'}</button>
       </div>
 
@@ -1041,14 +817,14 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
           <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-navy)' }}>Add Phenomenon</div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 14px' }}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-              <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Label</span>
+              <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Label</span>
               <input type="text" value={addForm.display_name}
                 onChange={e => setAddForm(f => ({ ...f, display_name: e.target.value }))}
                 placeholder="e.g. Air Temperature Average"
                 style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }} />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-              <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Name</span>
+              <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Name</span>
               <input type="text" value={addForm.name}
                 onChange={e => setAddForm(f => ({ ...f, name: e.target.value }))}
                 placeholder="e.g. temp_air_avg"
@@ -1058,7 +834,7 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
               )}
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-              <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Type</span>
+              <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Type</span>
               <select value={addForm.phen_type} onChange={e => setAddForm(f => ({ ...f, phen_type: e.target.value }))}
                 style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                 <option value="">— select type —</option>
@@ -1066,28 +842,28 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
               </select>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-              <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Family</span>
+              <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Family</span>
               <select value={addForm.data_family} onChange={e => setAddForm(f => ({ ...f, data_family: e.target.value }))}
                 style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                 {['met', 'groundwater', 'rainfall', 'all'].map(fam => <option key={fam} value={fam}>{familyLabel(fam)}</option>)}
               </select>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-              <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Unit</span>
+              <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Unit</span>
               <select value={addForm.unit} onChange={e => setAddForm(f => ({ ...f, unit: e.target.value }))}
                 style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                 {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
               </select>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-              <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Measure</span>
+              <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Measure</span>
               <select value={addForm.measure} onChange={e => setAddForm(f => ({ ...f, measure: e.target.value }))}
                 style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                 {Object.entries(MEASURE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-              <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Value type</span>
+              <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Value type</span>
               <select value={addForm.var_type} onChange={e => setAddForm(f => ({ ...f, var_type: e.target.value }))}
                 style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                 {VAR_TYPES.map(t => <option key={t.code} value={t.code}>{t.label}</option>)}
@@ -1136,9 +912,7 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
                       padding: '6px 12px', background: '#F2F4F8',
                       borderTop: '1px solid var(--color-border)',
                       borderBottom: '1px solid var(--color-border)',
-                      fontSize: 10, fontWeight: 700, color: 'var(--color-text-light)',
-                      textTransform: 'uppercase', letterSpacing: '0.06em',
-                    }}>
+                      fontSize: 10, fontWeight: 500, color: 'var(--color-text-light)' }}>
                       {type}
                     </td>
                   </tr>
@@ -1146,7 +920,7 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
                   {phens.sort((a, b) => a.name.localeCompare(b.name)).map((p, i) => (
                     <React.Fragment key={p.id}>
                       <tr style={{ background: editOpenId === p.id ? '#F0F4FF' : i % 2 === 0 ? 'white' : '#FAFBFC' }}>
-                        <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--color-border)', fontFamily: 'monospace', fontWeight: 600, color: 'var(--color-navy)', whiteSpace: 'nowrap' }}>
+                        <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--color-border)', fontFamily: 'monospace', fontWeight: 500, color: 'var(--color-navy)', whiteSpace: 'nowrap' }}>
                           {p.name}
                         </td>
                         <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--color-border)', color: 'var(--color-text-med)' }}>
@@ -1165,28 +939,27 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
                           <button
                             onClick={() => editOpenId === p.id ? setEditOpenId(null) : openEdit(p)}
                             style={{
-                              fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 6,
+                              fontSize: 10, fontWeight: 500, padding: '2px 8px', borderRadius: 6,
                               background: 'transparent', color: 'var(--color-text-med)',
-                              border: '1px solid var(--color-border)', cursor: 'pointer',
-                            }}
+                              border: '1px solid var(--color-border)', cursor: 'pointer' }}
                           >{editOpenId === p.id ? '✕' : 'Edit'}</button>
                         </td>
                       </tr>
                       {editOpenId === p.id && (
                         <tr>
                           <td colSpan={6} style={{ padding: '10px 14px 14px', background: '#F0F4FF', borderBottom: '1px solid var(--color-border)' }}>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--color-navy)', marginBottom: 10 }}>
+                            <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--color-navy)', marginBottom: 10 }}>
                               Edit <span style={{ fontFamily: 'monospace' }}>{p.name}</span>
                             </div>
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 14px', marginBottom: 10 }}>
                               <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-                                <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Label</span>
+                                <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Label</span>
                                 <input type="text" value={editForm.display_name}
                                   onChange={e => setEditForm(f => ({ ...f, display_name: e.target.value }))}
                                   style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }} />
                               </label>
                               <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-                                <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Type</span>
+                                <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Type</span>
                                 <select value={editForm.phen_type} onChange={e => setEditForm(f => ({ ...f, phen_type: e.target.value }))}
                                   style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                                   <option value="">— none —</option>
@@ -1194,28 +967,28 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
                                 </select>
                               </label>
                               <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-                                <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Family</span>
+                                <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Family</span>
                                 <select value={editForm.data_family} onChange={e => setEditForm(f => ({ ...f, data_family: e.target.value }))}
                                   style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                                   {['met', 'groundwater', 'rainfall', 'all'].map(fam => <option key={fam} value={fam}>{familyLabel(fam)}</option>)}
                                 </select>
                               </label>
                               <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-                                <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Unit</span>
+                                <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Unit</span>
                                 <select value={editForm.unit} onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}
                                   style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                                   {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
                                 </select>
                               </label>
                               <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-                                <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Measure</span>
+                                <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Measure</span>
                                 <select value={editForm.measure} onChange={e => setEditForm(f => ({ ...f, measure: e.target.value }))}
                                   style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                                   {Object.entries(MEASURE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                 </select>
                               </label>
                               <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-                                <span style={{ fontWeight: 600, color: 'var(--color-text-med)' }}>Value type</span>
+                                <span style={{ fontWeight: 500, color: 'var(--color-text-med)' }}>Value type</span>
                                 <select value={editForm.var_type} onChange={e => setEditForm(f => ({ ...f, var_type: e.target.value }))}
                                   style={{ fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1.5px solid var(--color-border)', background: 'white' }}>
                                   {VAR_TYPES.map(t => <option key={t.code} value={t.code}>{t.label}</option>)}
@@ -1374,11 +1147,11 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
     borderRadius: 12, padding: '12px 14px', marginBottom: 10,
   };
 
-  const subLabelStyle = { fontSize: 10, color: 'var(--color-text-light)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 };
+  const subLabelStyle = { fontSize: 10, color: 'var(--color-text-light)', fontWeight: 500 };
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
-      <AppBar title="Phenomenon Standard" subtitle={pending.length > 0 ? `${pending.length} pending` : 'All mapped'} />
+      <AppBar streamScoped={false} title="Phenomenon Standard" subtitle={pending.length > 0 ? `${pending.length} pending` : 'All mapped'} />
 
       {/* Panel tab strip */}
       <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)', flexShrink: 0 }}>
@@ -1389,16 +1162,14 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
             color: panelTab === t.id ? 'var(--color-navy)' : 'var(--color-text-light)',
             background: 'transparent', border: 'none', cursor: 'pointer',
             borderBottom: panelTab === t.id ? '2px solid var(--color-navy)' : '2px solid transparent',
-            position: 'relative',
-          }}>
+            position: 'relative' }}>
             {t.label}
             {t.id === 'pending' && pending.length > 0 && (
               <span style={{
                 position: 'absolute', top: 4, right: 6,
                 background: '#C62828', color: 'white',
-                fontSize: 9, fontWeight: 700, lineHeight: 1,
-                padding: '2px 4px', borderRadius: 8, minWidth: 14, textAlign: 'center',
-              }}>{pending.length}</span>
+                fontSize: 9, fontWeight: 500, lineHeight: 1,
+                padding: '2px 4px', borderRadius: 8, minWidth: 14, textAlign: 'center' }}>{pending.length}</span>
             )}
           </button>
         ))}
@@ -1415,9 +1186,8 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
                 onClick={onGoToField}
                 style={{
                   display: 'block', width: '100%', textAlign: 'left', marginBottom: 12,
-                  padding: '10px 12px', borderRadius: 10, fontSize: 13, fontWeight: 600,
-                  background: 'white', color: 'var(--color-navy)', border: '1.5px solid var(--color-navy)',
-                }}
+                  padding: '10px 12px', borderRadius: 10, fontSize: 13, fontWeight: 500,
+                  background: 'white', color: 'var(--color-navy)', border: '1.5px solid var(--color-navy)' }}
               >
                 You have a visit in progress. Return to your visit in Field to submit
               </button>
@@ -1440,7 +1210,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
                       <span style={{ fontFamily: 'monospace', fontSize: 13, fontWeight: 700, color: isResolved ? '#388E3C' : 'var(--color-text-light)' }}>
                         {row.raw_name}
                       </span>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: isResolved ? '#388E3C' : 'var(--color-text-light)' }}>
+                      <span style={{ fontSize: 12, fontWeight: 500, color: isResolved ? '#388E3C' : 'var(--color-text-light)' }}>
                         {isResolved ? 'Mapped' : 'Ignored'}
                       </span>
                     </div>
@@ -1456,9 +1226,8 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
                     </span>
                     {row.data_family && (
                       <span style={{
-                        fontSize: 10, fontWeight: 600, padding: '2px 7px', borderRadius: 8,
-                        background: '#FFF3E0', color: '#E65100',
-                      }}>{row.data_family}</span>
+                        fontSize: 10, fontWeight: 500, padding: '2px 7px', borderRadius: 8,
+                        background: '#FFF3E0', color: '#E65100' }}>{row.data_family}</span>
                     )}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--color-text-light)', marginBottom: 6 }}>
@@ -1500,12 +1269,11 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
                       disabled={!selected[row.id] || isSaving}
                       onClick={() => handleResolve(row.id)}
                       style={{
-                        padding: '4px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                        padding: '4px 12px', borderRadius: 8, fontSize: 12, fontWeight: 500,
                         background: selected[row.id] && !isSaving ? 'var(--color-navy)' : 'var(--color-border)',
                         color: selected[row.id] && !isSaving ? 'white' : 'var(--color-text-light)',
                         border: 'none', cursor: selected[row.id] && !isSaving ? 'pointer' : 'default',
-                        minWidth: 60,
-                      }}
+                        minWidth: 60 }}
                     >{isSaving ? 'Saving…' : 'Map'}</button>
                     <button
                       disabled={isSaving}
@@ -1553,22 +1321,30 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
 
 // ── Dashboard shell ───────────────────────────────────────────────────────────
 
+// History, Stations, Field, Data and Errors show the chosen stream only.
+// Pheno, Queue and Analytics are network-wide: they show every stream. Users is in the profile menu.
 const TABS = [
-  { id: 'network',  label: 'Network',  icon: '◉' },
   { id: 'history',  label: 'History',  icon: '≡' },
-  { id: 'queue',    label: 'Queue',    icon: '▤' },
-  { id: 'errors',   label: 'Errors',   icon: '⚠' },
   { id: 'stations', label: 'Stations', icon: '⊞' },
-  { id: 'data',     label: 'Data',     icon: '≀' },
-  { id: 'columns',  label: 'Pheno',    icon: '⌗' },
-  { id: 'users',    label: 'Users',    icon: '◎' },
   { id: 'field',    label: 'Field',    icon: '⊕' },
+  { id: 'columns',  label: 'Pheno',    icon: '⌗' },
+  { id: 'data',     label: 'Data',     icon: '≀' },
+  { id: 'queue',    label: 'Queue',    icon: '▤' },
+  { id: 'analytics', label: 'Analytics', icon: '▥', admin: true },
+  { id: 'errors',   label: 'Errors',   icon: '⚠' },
 ];
 
 export default function ManagerDashboard() {
-  const [activeTab,        setActiveTab]        = useState('network');
-  const outbox = useOutboxStatus();
   const auth = useAuth();
+  const isAdmin = !!auth?.isAdmin;
+  const { landing } = useStream();
+  // Tabs tagged `admin` are for data managers with admin privileges; the API enforces the same rule
+  const visibleTabs = TABS.filter(t => !t.admin || isAdmin);
+  const home = 'history';
+  // Home can open a tab directly (Needs attention); the own visit and station start go through Field
+  const [activeTab,        setActiveTab]        = useState(
+    visibleTabs.some(t => t.id === landing?.tab) ? landing.tab : landing ? 'field' : home);
+  const outbox = useOutboxStatus();
   const hasDraft = useHasDraft(auth?.id);
   const [pendingColCount,  setPendingColCount]  = useState(null);
 
@@ -1580,18 +1356,15 @@ export default function ManagerDashboard() {
 
   return (
     <div className="flex flex-col min-h-dvh app-layout">
-      {activeTab === 'network'  && <NetworkTab />}
       {activeTab === 'history'  && (
         <div className="flex flex-col flex-1 overflow-hidden">
           <header className="bg-navy h-14 flex items-center px-4 shrink-0">
             <div className="w-10" />
-            <div className="flex-1 text-center">
-              <div className="text-white text-[17px] font-bold">History</div>
-            </div>
+            <HeaderTitle title="History" />
             <ProfileButton />
           </header>
           <div className="flex-1 flex flex-col overflow-hidden w-full max-w-[var(--max-width)] mx-auto">
-            <HistoryTab defaultScope="all" onGoToColumns={() => setActiveTab('columns')} />
+            <HistoryTab defaultScope="all" onGoToColumns={() => setActiveTab('columns')} initialStatus={landing?.status ?? 'all'} initialVisitId={landing?.visitId ?? null} />
           </div>
         </div>
       )}
@@ -1600,18 +1373,19 @@ export default function ManagerDashboard() {
       {activeTab === 'errors'   && <ErrorsTab />}
       {activeTab === 'columns'  && <PhenoStandardPanel onCountChange={setPendingColCount} onGoToField={() => setActiveTab('field')} />}
       {activeTab === 'data'     && <DataTab />}
-      {activeTab === 'users'    && <UserManagement />}
-      {activeTab === 'field'    && <FieldApp embedded={true} onLanding={() => setActiveTab('network')} onGoToColumns={() => setActiveTab('columns')} onUnmappedDetected={() => getPendingColumnMappings().then(r => setPendingColCount(r.length)).catch(() => {})} />}
+      {activeTab === 'analytics' && isAdmin && <AnalyticsTab initialSection={landing?.section ?? 'summary'} />}
+      {activeTab === 'field'    && <FieldApp embedded={true} onLanding={() => setActiveTab(home)} onGoToColumns={() => setActiveTab('columns')} onUnmappedDetected={() => getPendingColumnMappings().then(r => setPendingColCount(r.length)).catch(() => {})} />}
 
       <nav className="bottom-tab-bar shrink-0">
         <div className="sidebar-brand">
           <span style={{ fontSize: '22px' }}>🛰</span>
           <div>
             <div style={{ fontSize: '13px', fontWeight: '700', color: 'var(--color-navy)' }}>SAEON FDS</div>
-            <div style={{ fontSize: '10px', color: 'var(--color-text-light)' }}>Data Manager</div>
+            <div style={{ fontSize: '10px', color: 'var(--color-text-light)' }}>Field Data System</div>
           </div>
         </div>
-        {TABS.map(tab => (
+        <HomeNavButton />
+        {visibleTabs.map(tab => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
@@ -1625,10 +1399,9 @@ export default function ManagerDashboard() {
               <span style={{
                 position: 'absolute', top: 4, right: 4,
                 background: outbox.failed > 0 ? '#C62828' : '#E65100', color: 'white',
-                fontSize: 9, fontWeight: 700, lineHeight: 1,
+                fontSize: 9, fontWeight: 500, lineHeight: 1,
                 padding: '2px 4px', borderRadius: 8,
-                minWidth: 14, textAlign: 'center',
-              }}>
+                minWidth: 14, textAlign: 'center' }}>
                 {outbox.queued + outbox.failed}
               </span>
             )}
@@ -1636,19 +1409,17 @@ export default function ManagerDashboard() {
               <span title="Visit in progress" style={{
                 position: 'absolute', top: 4, right: 4,
                 background: '#C62828', color: 'white',
-                fontSize: 9, fontWeight: 700, lineHeight: 1,
+                fontSize: 9, fontWeight: 500, lineHeight: 1,
                 padding: '2px 4px', borderRadius: 8,
-                minWidth: 14, textAlign: 'center',
-              }}>1</span>
+                minWidth: 14, textAlign: 'center' }}>1</span>
             )}
             {tab.id === 'columns' && pendingColCount > 0 && (
               <span style={{
                 position: 'absolute', top: 4, right: 4,
                 background: '#C62828', color: 'white',
-                fontSize: 9, fontWeight: 700, lineHeight: 1,
+                fontSize: 9, fontWeight: 500, lineHeight: 1,
                 padding: '2px 4px', borderRadius: 8,
-                minWidth: 14, textAlign: 'center',
-              }}>
+                minWidth: 14, textAlign: 'center' }}>
                 {pendingColCount}
               </span>
             )}

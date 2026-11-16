@@ -2,7 +2,7 @@ const express = require('express');
 const fs      = require('fs');
 const router  = express.Router();
 const db      = require('../db/queries');
-const { requireAuth, requireRole } = require('../middleware/auth');
+const { requireAuth, requireRole, requireAdmin } = require('../middleware/auth');
 const { parseInBackground } = require('./files');
 
 const VALID_PARAMETERS = new Set(['temperature', 'humidity', 'pressure']);
@@ -188,6 +188,15 @@ router.patch('/stations/:id/sensors/:sensorId/decommission', async (req, res, ne
 router.get('/stations/:id/offsets', async (req, res, next) => {
   try {
     res.json(await db.getCurrentOffsetsForStation(parseInt(req.params.id, 10)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Network-wide calibration review for the admin's Home page (same rule as the per-station list)
+router.get('/met/calibration-review', requireAdmin, async (req, res, next) => {
+  try {
+    res.json(await db.getCalibrationReview(null));
   } catch (err) {
     next(err);
   }
@@ -421,6 +430,7 @@ router.post('/column-mappings/:id/resolve', async (req, res, next) => {
       }
     }
 
+    db.recordAudit({ actorId: req.user?.id, action: 'mapping.resolve', targetType: 'column_mapping', targetId: id, requestId: req.id, detail: { raw_name: row.raw_name, phenomenon_id, files_queued: filesQueued } });
     res.json({ ...row, files_queued: filesQueued });
   } catch (err) { next(err); }
 });
@@ -430,6 +440,7 @@ router.post('/column-mappings/:id/ignore', async (req, res, next) => {
     const id  = parseInt(req.params.id, 10);
     const row = await db.ignoreColumnMapping(id, req.user?.id);
     if (!row) return res.status(404).json({ error: 'Mapping not found' });
+    db.recordAudit({ actorId: req.user?.id, action: 'mapping.ignore', targetType: 'column_mapping', targetId: id, requestId: req.id, detail: { raw_name: row.raw_name } });
     res.json(row);
   } catch (err) { next(err); }
 });
@@ -464,6 +475,7 @@ router.patch('/column-mappings/:id/reassign', requireRole('data_manager'), async
       }
     }
 
+    db.recordAudit({ actorId: req.user?.id, action: 'mapping.reassign', targetType: 'column_mapping', targetId: id, requestId: req.id, detail: { raw_name: row.raw_name, phenomenon_id, files_queued: filesQueued } });
     res.json({ ...row, files_queued: filesQueued });
   } catch (err) { next(err); }
 });
