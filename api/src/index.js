@@ -46,6 +46,7 @@ app.use('/api/stations', require('./routes/groundwater')); // GET/POST /api/stat
 app.use('/api/stations', require('./routes/instruments')); // GET/POST /api/stations/:id/instruments
 app.use('/api/users',     require('./routes/users'));     // GET/POST/PATCH /api/users
 app.use('/api/dashboard', require('./routes/dashboard')); // GET /api/dashboard/*
+app.use('/api/hooks',     require('./routes/hooks'));     // Kratos webhooks, shared-secret auth (no session)
 app.use('/api/analytics', require('./routes/analytics')); // data_manager analytics; POST /events from any signed-in user
 app.use('/api',           require('./routes/met-instruments')); // /api/met/*, /api/stations/:id/sensors*, /api/visits/:id/calibration-checks
 
