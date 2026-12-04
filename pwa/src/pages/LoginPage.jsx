@@ -116,8 +116,7 @@ export default function LoginPage({ sessionExpired = false }) {
         {/* No signal */}
         {noSignal && (
           <div style={{ width: '100%', maxWidth: 400, marginBottom: 16, fontSize: 13, color: '#4A5568', textAlign: 'center', lineHeight: 1.5 }}>
-            No signal — sign in when you have coverage.<br />
-            Anything already saved on this device stays safe and will sync after you sign in.
+            No signal — sign in when you have coverage.
           </div>
         )}
 

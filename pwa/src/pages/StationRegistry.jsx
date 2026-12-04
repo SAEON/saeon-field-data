@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { assignableUsers, matchesPerson } from '../utils/assignable.js';
 import { sensorIdentity, hasIdentifier, identifierHint } from '../utils/sensorIdentity.js';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import ProfileButton from '../auth/ProfileSheet.jsx';
@@ -92,6 +93,7 @@ function StationSheet({ station, onClose, onSaved }) {
     surveyed_at:             station?.surveyed_at ? station.surveyed_at.slice(0, 10) : '',
   });
   const [technicians,        setTechnicians]        = useState([]);
+  const [techSearch,         setTechSearch]         = useState('');
   const [barologgerStations, setBarologgerStations] = useState([]);
   const [nodes,              setNodes]              = useState([]);
   const [saving, setSaving] = useState(false);
@@ -121,11 +123,17 @@ function StationSheet({ station, onClose, onSaved }) {
 
   useEffect(() => {
     getUsers()
-      .then(all => setTechnicians((all || []).filter(u => u.role === 'technician' && u.active)))
-      .catch(() => {});
+      .then(all => {
+        const people = assignableUsers(all);
+        setTechnicians(people);
+        // Editing a station that already has someone assigned: show their name in the search field
+        const current = people.find(u => String(u.id) === String(station?.assigned_technician_id));
+        if (current) setTechSearch(current.full_name ?? '');
+      })
+      .catch(() => setTechnicians([]));
     getBarologgerStations().then(setBarologgerStations).catch(() => {});
     getDepartments().then(setNodes).catch(() => {});
-  }, []);
+  }, [station?.assigned_technician_id]);
 
   function set(field, value) {
     setForm(f => {
@@ -412,10 +420,22 @@ function StationSheet({ station, onClose, onSaved }) {
 
           <div>
             <div className={labelCls}>Assigned technician</div>
+            <input className={`${inputCls} mb-1.5`} type="search" value={techSearch}
+              onChange={e => setTechSearch(e.target.value)}
+              placeholder="Search by name or email" style={{ fontSize: 12 }}/>
             <select className={inputCls} value={form.assigned_technician_id}
-              onChange={e => set('assigned_technician_id', e.target.value)} style={{ fontSize: 12 }}>
-              <option value="">Unassigned</option>
-              {technicians.map(u => (
+              onChange={e => {
+                const id = e.target.value;
+                set('assigned_technician_id', id);
+                setTechSearch(technicians.find(u => String(u.id) === id)?.full_name ?? '');
+              }} style={{ fontSize: 12 }}>
+              <option value="">{station?.assigned_technician_id ? 'Remove assignment' : 'Unassigned'}</option>
+              {technicians.filter(u => {
+                const q = techSearch.trim().toLowerCase();
+                if (String(u.id) === String(form.assigned_technician_id)) return true; // keep the current choice
+                if (!q) return false;                                                 // nobody until something is typed
+                return matchesPerson(u, q);
+              }).map(u => (
                 <option key={u.id} value={u.id}>{u.full_name}</option>
               ))}
             </select>
@@ -995,19 +1015,20 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
 
   useEffect(() => {
     getUsers()
-      .then(setUsers)
+      .then(all => {
+        setUsers(all || []);
+        // Show the person already assigned, so the sheet opens on the current choice
+        const current = (all || []).find(u => String(u.id) === String(station.assigned_technician_id));
+        if (current) setSearch(current.full_name ?? '');
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [station.assigned_technician_id]);
 
-  const assignable = users.filter(u => (u.role === 'technician' || u.role === 'technician_lead') && u.active);
+  const assignable = assignableUsers(users);
 
   const filtered = search.trim()
-    ? assignable.filter(u => {
-        const q = search.toLowerCase();
-        return (u.full_name ?? '').toLowerCase().includes(q) ||
-               (u.email ?? '').toLowerCase().includes(q);
-      })
+    ? assignable.filter(u => matchesPerson(u, search))
     : [];
 
   async function handleSave() {
@@ -1026,7 +1047,6 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
     }
   }
 
-  const selectedUser = assignable.find(u => u.id === selected || String(u.id) === String(selected));
 
   return (
     <div className="back-sheet-overlay">
@@ -1050,20 +1070,20 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
           )}
           {!loading && (
             <button
-              onClick={() => setSelected('')}
+              onClick={() => { setSelected(''); setSearch(''); }}
               className="text-left px-3 py-2.5 rounded-xl border text-[13px]"
               style={{ fontSize: 13,
                 borderColor: selected === '' ? 'var(--color-navy)' : 'var(--color-border)',
                 background:  selected === '' ? '#EAF0FB' : 'white',
                 fontWeight:  selected === '' ? 600 : 400 }}
             >
-              Unassigned
+              {station.assigned_technician_id ? 'Remove assignment' : 'Unassigned'}
             </button>
           )}
           {!loading && filtered.map(u => (
             <button
               key={u.id}
-              onClick={() => setSelected(u.id)}
+              onClick={() => { setSelected(u.id); setSearch(u.full_name ?? ''); }}
               className="text-left px-3 py-2.5 rounded-xl border text-[13px]"
               style={{ fontSize: 13,
                 borderColor: String(selected) === String(u.id) ? 'var(--color-navy)' : 'var(--color-border)',
@@ -1084,11 +1104,6 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
           )}
         </div>
 
-        {selectedUser && (
-          <div className="text-[11px] text-text-light mb-2">
-            Selected: <span className="font-medium text-text-dark">{selectedUser.full_name}</span>
-          </div>
-        )}
 
         {error && <div className="text-[12px] text-error mb-3">{error}</div>}
 
@@ -1297,13 +1312,13 @@ export default function StationRegistry() {
 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-[10px] text-text-light min-w-0">
-                    <FamilyBadge family={station.data_family} />
+                    {!family && <FamilyBadge family={station.data_family} />}
                     {station.region ?? 'No region'}
                     {' · '}every {station.visit_frequency_days}d
                     {station.last_visited_at && (
                       <> · Last: {formatDate(station.last_visited_at)}</>
                     )}
-                    <span className={`ml-1 font-medium ${station.assigned_technician_name ? 'text-blue' : 'text-warning'}`}>
+                    <span className="ml-1 font-medium text-blue">
                       · {station.assigned_technician_name ?? 'Unassigned'}
                     </span>
                   </div>

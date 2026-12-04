@@ -65,10 +65,11 @@ export default function SyncQueue() {
         {ops.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-2 text-center px-8">
             <div className="text-[13px] font-medium text-text-dark">Everything is synced</div>
-            <div className="text-[12px] text-text-light">
-              Changes saved while offline appear here until they reach the server.
-              {status.lastSyncedAt && ` Last synced ${formatSynced(status.lastSyncedAt)}.`}
-            </div>
+            {status.lastSyncedAt && (
+              <div className="text-[12px] text-text-light">
+                Last synced {formatSynced(status.lastSyncedAt)}.
+              </div>
+            )}
           </div>
         ) : (
           <>

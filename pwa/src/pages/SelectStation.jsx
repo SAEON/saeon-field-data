@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useStations } from '../hooks/useStations.js';
-import { getMyVisitCount, getStationLoggerSnapshots } from '../services/api.js';
+import { getMyVisitCount, getStationLoggerSnapshots, getVisits } from '../services/api.js';
+import { useAuth } from '../auth/AuthContext.jsx';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import ProfileButton from '../auth/ProfileSheet.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
@@ -45,9 +46,26 @@ const FAMILY_LABELS = {
   overdue:     'Overdue',
 };
 
-export default function SelectStation({ onStartVisit, hasDraft, draftStation, onResumeDraft, initialSelectedId = null }) {
+export default function SelectStation({ onStartVisit, hasDraft, draftStation, onResumeDraft, initialSelectedId = null,
+                                        currentDraftId = null, onResumeServerDraft }) {
   const { stations: allStations, loading } = useStations();
   const { family, label: streamLabel } = useStream();
+  const auth = useAuth();
+
+  // Your visits that are still drafts on the server, e.g. started on another phone or browser
+  const [serverDrafts, setServerDrafts] = useState([]);
+  const userId    = auth?.id;
+  const canResume = !!onResumeServerDraft;
+  const loadDrafts = useCallback(() => {
+    if (!userId || !canResume) return;
+    getVisits({ status: 'draft', technician_id: userId })
+      .then(v => setServerDrafts((v || []).filter(d => d.technician_id == null || d.technician_id === userId)))
+      .catch(() => {});
+  }, [userId, canResume]);
+  useEffect(() => { loadDrafts(); }, [loadDrafts, currentDraftId]);
+  useOnReconnect(loadDrafts);
+  const unfinished = serverDrafts.filter(d =>
+    String(d.id) !== String(currentDraftId) && (!family || d.data_family === family));
   // Inside a stream, only that stream's stations
   const stations = family ? allStations.filter(s => s.data_family === family) : allStations;
 
@@ -60,14 +78,14 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
   const [visitsChecked, setVisitsChecked] = useState(false);
 
   const loadCounts = useCallback(() => {
-    getMyVisitCount()
+    getMyVisitCount(family)
       .then(n => setMyVisits(n))
       .catch(() => {})
       .finally(() => setVisitsChecked(true));
     getStationLoggerSnapshots()
       .then(setLoggerSnapshots)
       .catch(() => {});
-  }, []);
+  }, [family]);
 
   useEffect(() => { loadCounts(); }, [loadCounts]);
   useOnReconnect(loadCounts);     // fill in again as soon as the connection is back
@@ -152,6 +170,35 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
             </div>
             <span className="resume-btn">Resume →</span>
           </button>
+        </div>
+      )}
+
+      {unfinished.length > 0 && (
+        <div className="px-4 pt-3 pb-1 shrink-0">
+          <div className="text-[10px] font-medium text-text-light mb-1.5">
+            Your unfinished visits{hasDraft ? ' · finish or cancel the open visit to continue one of these' : ''}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {unfinished.map(d => {
+              const station = allStations.find(s => s.id === d.station_id)
+                || { id: d.station_id, display_name: d.station_display_name, data_family: d.data_family };
+              const started = new Date(d.visited_at).toLocaleDateString('en-ZA', { day: '2-digit', month: 'short', year: 'numeric' });
+              return (
+                <div key={d.id} className="station-card" style={{ padding: '8px 12px', gap: 10, borderRadius: 12, cursor: 'default' }}>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium text-text-dark truncate" style={{ fontSize: 12 }}>{d.station_display_name}</div>
+                    <div className="text-[10px] text-text-light mt-0.5">
+                      Started {started} · {d.reading_count ?? 0} reading{d.reading_count === 1 ? '' : 's'} · {d.file_count ?? 0} file{d.file_count === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                  <button onClick={() => onResumeServerDraft(d, station)} disabled={hasDraft}
+                    className="resume-btn shrink-0" style={{ opacity: hasDraft ? 0.4 : 1 }}>
+                    Resume →
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

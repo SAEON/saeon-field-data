@@ -1,5 +1,6 @@
 // HistoryTab — visit history with scope toggle (all/mine), status filters, overdue view,
 // and oversight actions (notes edit, reparse, assign) for lead/manager roles.
+import { assignableUsers, matchesPerson } from '../utils/assignable.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import {
@@ -165,10 +166,7 @@ function AssignVisitSheet({ visit, technicians, onClose, onAssigned }) {
   const [error,    setError]    = useState(null);
 
   const filtered = search.trim()
-    ? technicians.filter(t => {
-        const q = search.toLowerCase();
-        return (t.full_name ?? '').toLowerCase().includes(q) || (t.email ?? '').toLowerCase().includes(q);
-      })
+    ? technicians.filter(t => matchesPerson(t, search))
     : [];
 
   async function handleSave() {
@@ -240,10 +238,7 @@ function AssignStationSheet({ station, technicians, onClose, onAssigned }) {
   const [error,    setError]    = useState(null);
 
   const filtered = search.trim()
-    ? technicians.filter(t => {
-        const q = search.toLowerCase();
-        return (t.full_name ?? '').toLowerCase().includes(q) || (t.email ?? '').toLowerCase().includes(q);
-      })
+    ? technicians.filter(t => matchesPerson(t, search))
     : [];
 
   async function handleSave() {
@@ -505,7 +500,7 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
     if (m) (maintBySensor[m.sensorId] ??= []).push({ ...r, key: m.key });
   }
   const hasUnmapped    = (visit.files || []).some(f => f.has_unmapped_columns);
-  const canAssign      = isOversight && (visit.status === 'draft' || visit.status === 'submitted');
+  const canAssign      = isOversight && visit.status === 'draft';  // a submitted visit is history: it cannot be reassigned
 
   const files        = visit.files || [];
   const failedFiles  = files.filter(f => f.parse_status === 'error');
@@ -930,12 +925,12 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns, initi
       if (isOverdueMode) {
         const [s, u] = await Promise.all([getOverdueStations(), getUsers()]);
         setOverdueStations(s || []);
-        setTechnicians((u || []).filter(u => (u.role === 'technician' || u.role === 'technician_lead') && u.active));
+        setTechnicians(assignableUsers(u));
       } else {
         const [v, u] = await Promise.all([getVisits(visitParams()), scope === 'all' ? getUsers() : null]);
         setVisits(v || []);
         setHasMore((v || []).length === PAGE_SIZE);
-        if (u) setTechnicians(u.filter(t => (t.role === 'technician' || t.role === 'technician_lead') && t.active));
+        if (u) setTechnicians(assignableUsers(u));
       }
     } catch {}
     finally { setLoading(false); }
@@ -1093,7 +1088,7 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns, initi
                   <div className="flex-1 min-w-0">
                     <div className="text-[13px] font-medium text-text-dark truncate">{station.display_name}</div>
                     <div className="text-[11px] text-text-light truncate">
-                      {[FAMILY_CONFIG[station.data_family]?.label, station.region, `every ${station.visit_frequency_days}d`,
+                      {[streamFamily ? null : FAMILY_CONFIG[station.data_family]?.label, station.region, `every ${station.visit_frequency_days}d`,
                         station.assigned_technician_name ?? 'Not assigned'].filter(Boolean).join(' · ')}
                     </div>
                   </div>

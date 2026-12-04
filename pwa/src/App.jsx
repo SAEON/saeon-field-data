@@ -3,6 +3,7 @@ import { loadDraft, saveDraft, clearDraft, removeLegacyDraft } from './hooks/use
 import { createVisit, submitVisit, abandonVisit, getVisit, isTransientError, prefetchVisitData } from './services/api.js';
 import { enqueueOp, getOps, onOpSynced, onOpEvent, flushOutbox, clearVisitOps, discardLocalVisit } from './services/outbox.js';
 import { isLocalVisit, newLocalVisitId } from './utils/visitId.js';
+import { detailsFromVisit } from './utils/prefill.js';
 import { isRoutine, initialScope, detailsRequired, filesRequired } from './utils/visitPurpose.js';
 import { hasStoredFile } from './services/uploadQueue.js';  // also registers the upload handlers
 import { showNotice } from './services/notice.js';
@@ -152,8 +153,8 @@ function DiscardSheet({ stationName, onKeep, onDiscard }) {
           Start a new visit?
         </div>
         <div className="text-[13px] text-text-light mb-5 leading-relaxed">
-          You have an unsubmitted draft for <strong>{stationName}</strong>. Starting a new visit
-          will discard it. Submitted files are already saved on the server.
+          You have an unsubmitted visit for <strong>{stationName}</strong>. Starting a new visit
+          will discard it, including any readings and files already sent.
         </div>
         <div className="flex gap-2.5">
           <button
@@ -316,7 +317,9 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
   const auth = useAuth();
   const { landing } = useStream();
   // An open draft switches to the visit by itself once it has loaded
-  const [activeTab,    setActiveTab]    = useState(landing?.tab === 'queue' || landing?.tab === 'history' ? landing.tab : 'stations');
+  // Inside a dashboard, History and Queue are the dashboard's own tabs, so Field always opens on its station list
+  const [activeTab,    setActiveTab]    = useState(
+    !embedded && (landing?.tab === 'queue' || landing?.tab === 'history') ? landing.tab : 'stations');
   const [visitSection, setVisitSection] = useState('details');
   const [draftVisit,   setDraftVisit]   = useState(null);   // { visitId, station }
   const [visitFiles,   setVisitFiles]   = useState([]);
@@ -550,10 +553,27 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
     }
   }
 
+  // Remove a draft from the server too, so it does not stay behind as a draft nobody can open.
+  async function cancelDraftEverywhere(vid) {
+    if (isLocalVisit(vid)) {
+      await discardLocalVisit(vid);          // never reached the server — nothing there to abandon
+      return;
+    }
+    try {
+      await abandonVisit(vid);
+      await clearVisitOps(vid);
+    } catch (err) {
+      // No signal: remember to abandon the server draft later instead of leaving it orphaned
+      if (isTransientError(err) || !navigator.onLine) {
+        await clearVisitOps(vid);
+        await enqueueOp('abandon', vid, {});
+      }
+    }
+  }
+
   async function handleDiscardAndStart() {
     setShowDiscard(false);
-    // A visit that never reached the server would otherwise be created, empty, when signal returns
-    if (draftVisit && isLocalVisit(draftVisit.visitId)) await discardLocalVisit(draftVisit.visitId);
+    if (draftVisit) await cancelDraftEverywhere(draftVisit.visitId);
     await clearDraft(auth?.id);
     setDraftVisit(null);
     setVisitFiles([]);
@@ -564,24 +584,53 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
     }
   }
 
+  // ── Resume a visit that is still a draft on the server ─────────────────
+  // Readings, files, the visit date and time and the site notes are stored on the server, so they load back in.
+  async function resumeServerDraft(visit, station) {
+    if (draftVisit) return;                  // finish or cancel the open visit first
+    let full;
+    try {
+      full = await getVisit(visit.id);
+    } catch {
+      showNotice('Could not open this visit. Check your connection and try again.');
+      return;
+    }
+    if (full.status !== 'draft') {
+      showNotice('This visit has already been submitted.');
+      return;
+    }
+    const files = (full.files || []).map(f => ({
+      localId:            `server-${f.id}`,
+      name:               f.original_name,
+      size:               f.file_size_bytes ?? null,
+      dbId:               f.id,
+      parseState:         f.parse_status === 'parsed' ? 'parsed' : f.parse_status === 'error' ? 'error' : 'pending',
+      parseError:         f.parse_error ?? null,
+      dateRange:          f.date_range_start ? `${f.date_range_start} — ${f.date_range_end}` : null,
+      records:            f.record_count ?? null,
+      hasGap:             f.has_gap ?? false,
+      gapDays:            f.gap_days ?? null,
+      hasUnmappedColumns: f.has_unmapped_columns ?? false,
+    }));
+    setDraftVisit({ visitId: full.id, station, sensorScope: null });
+    setVisitFiles(files);
+    setFormState(detailsFromVisit(full));   // keep the visit's own date, time and site notes
+    setPurposes([]);
+    setReadingsDone(false);
+    setDetailsAllDone(false);
+    setLoggerUnavailable(false);
+    setPendingSubmit(false);
+    setVisitSection('details');
+    prefetchVisitData(station);
+    setActiveTab('visit');
+  }
+
   // ── Abandon draft ──────────────────────────────────────────────────────
   async function handleAbandon() {
     if (!draftVisit) return;
     setAbandoning(true);
-    const vid = draftVisit.visitId;
     try {
-      if (isLocalVisit(vid)) {
-        await discardLocalVisit(vid);          // never reached the server — nothing there to abandon
-      } else {
-        await abandonVisit(vid);
-        await clearVisitOps(vid);
-      }
-    } catch (err) {
-      // No signal: remember to abandon the server draft later instead of leaving it orphaned
-      if (isTransientError(err) || !navigator.onLine) {
-        await clearVisitOps(vid);
-        await enqueueOp('abandon', vid, {});
-      }
+      await cancelDraftEverywhere(draftVisit.visitId);
     } finally {
       setAbandoning(false);
     }
@@ -788,6 +837,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
           hasDraft={!!draftVisit}
           draftStation={draftVisit?.station}
           onResumeDraft={() => setActiveTab('visit')}
+          currentDraftId={draftVisit?.visitId ?? null}
+          onResumeServerDraft={resumeServerDraft}
           initialSelectedId={landing?.stationId ?? null}
         />
       )}

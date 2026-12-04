@@ -276,6 +276,21 @@ async function updateVisitDetails(id, { visitedAt, notes }) {
 // stationQuery: part of a station name (History search); before: only visits earlier than this time
 // (History "Show older visits"). Results are newest first, at most `limit` (default 100, max 200).
 // needsAttention: only visits with a logger file that failed to read, has a data gap or has unrecognised columns
+// Visits the user has submitted (drafts and cancelled visits never count), optionally for one stream
+async function countSubmittedVisits(technicianId, family = null) {
+  const params = [technicianId];
+  let familyClause = '';
+  if (family) { params.push(family); familyClause = `AND s.data_family = $2`; }
+  const result = await pool.query(
+    `SELECT COUNT(*)::int AS n
+     FROM   field_visits fv
+     JOIN   stations s ON s.id = fv.station_id
+     WHERE  fv.technician_id = $1 AND fv.status IN ('submitted', 'approved', 'flagged') ${familyClause}`,
+    params
+  );
+  return result.rows[0].n;
+}
+
 async function getAllVisits({ stationId, status, technicianId, stationQuery, before, family, needsAttention, limit = 100 } = {}) {
   const params = [];
   const clauses = [];
@@ -2148,6 +2163,7 @@ async function updateColumnMappingNodes(id, nodes) {
 }
 
 module.exports = {
+  countSubmittedVisits,
   // Stations
   getAllStations,
   getBarologgerStations,

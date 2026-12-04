@@ -16,6 +16,42 @@ export function lastSensorAnswers(lastVisit, sensorId, fieldKeys) {
   return out;
 }
 
+// The site-note prompts on the visit Details step
+export const SITE_PROMPTS = [
+  {
+    id: 'access',
+    label: 'Site access',
+    allClear: 'No issues',     // cannot be combined with any reported problem
+    options: ['No issues', 'Gate locked — used key', 'Road flooded', 'Road damaged', '4x4 required', 'Other'],
+  },
+  {
+    id: 'equipment',
+    label: 'Equipment',
+    allClear: 'All good',      // cannot be combined with any reported problem
+    options: ['All good', 'Minor corrosion', 'Vandalism noted', 'Animal damage', 'Flooding near sensor', 'Equipment missing'],
+  },
+];
+
+// The Details step as it was last saved on the server, for resuming a visit on another device:
+// the visit's date and time (in local time) and its site notes turned back into chips.
+export function detailsFromVisit(visit) {
+  const pad = n => String(n).padStart(2, '0');
+  const d = visit?.visited_at ? new Date(visit.visited_at) : null;
+  const parsed = parseSiteNotes(visit?.notes || '', SITE_PROMPTS);
+  const extra = (visit?.notes || '').split(' · ')
+    .filter(seg => seg.startsWith('• ') && !SITE_PROMPTS.some(p => seg.startsWith(`• ${p.label}: `)))
+    .map(seg => seg.slice(2)).join(' ');
+  return {
+    ...(d && !isNaN(d) ? {
+      visitDate: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+      visitTime: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+    } : {}),
+    selections: parsed?.selections || Object.fromEntries(SITE_PROMPTS.map(p => [p.id, []])),
+    otherNotes: parsed?.otherNotes || {},
+    extraNotes: extra,
+  };
+}
+
 // "• Site access: No issues, Other: x · • Equipment: All good · • extra" → the chips chosen in each prompt
 export function parseSiteNotes(notes, prompts) {
   if (!notes) return null;

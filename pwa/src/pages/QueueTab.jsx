@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { getVisit, reparseFile } from '../services/api.js';
 import { useOfflineQueue } from '../hooks/useOfflineQueue.js';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { useStream } from '../stream/StreamContext.jsx';
 import { opLabel, opDetail } from '../utils/queueLabels.js';
 import { discardOp, flushOutbox } from '../services/outbox.js';
 import { retryUpload } from '../services/uploadQueue.js';
@@ -40,6 +41,7 @@ function fmtDate(iso) {
 }
 
 export default function QueueTab({ visitId, files, setFiles, onGoToFiles, station }) {
+  const { family: streamFamily } = useStream();
   const pollTimer = useRef(null);
   const { items: queuedReadings, failedCount, retryItem } = useOfflineQueue(visitId);
   const auth = useAuth();
@@ -208,10 +210,12 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                         <div className="flex-1 min-w-0">
                           <div className="text-[12px] font-medium text-text-dark truncate">{file.name}</div>
                           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                            <span
-                              className="text-[9px] font-medium px-1.5 py-0.5 rounded"
-                              style={{ background: cfg.bg, color: cfg.color }}
-                            >{cfg.icon} {cfg.label}</span>
+                            {!streamFamily && (
+                              <span
+                                className="text-[9px] font-medium px-1.5 py-0.5 rounded"
+                                style={{ background: cfg.bg, color: cfg.color }}
+                              >{cfg.icon} {cfg.label}</span>
+                            )}
                             {file.size && (
                               <span className="text-[10px] text-text-light">{formatBytes(file.size)}</span>
                             )}

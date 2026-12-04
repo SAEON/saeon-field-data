@@ -123,8 +123,10 @@ export function getVisit(visitId) {
 }
 
 // The "My visits" number on the station list: kept on the device so it still shows with no signal
-export function getMyVisitCount() {
-  return cachedGet('visits:count', async () => (await request('/api/visits')).length);
+// Visits the signed-in user has submitted, in one stream when family is given (drafts never count)
+export function getMyVisitCount(family = null) {
+  const qs = family ? `?family=${encodeURIComponent(family)}` : '';
+  return cachedGet(`visits:count:${family || 'all'}`, async () => (await request(`/api/visits/count${qs}`)).count);
 }
 
 export function getVisits({ status, technician_id, station_id, q, before, limit, family, attention } = {}) {

@@ -68,6 +68,16 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+// GET /api/visits/count?family=met — how many visits the signed-in user has submitted (all roles: own only)
+router.get('/count', async (req, res, next) => {
+  try {
+    const family = ['rainfall', 'met', 'groundwater'].includes(req.query.family) ? req.query.family : null;
+    res.json({ count: await db.countSubmittedVisits(req.user.id, family) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // POST /api/visits/:id — update visited_at and/or notes on a draft visit
 router.post('/:id', async (req, res, next) => {
   try {
@@ -198,7 +208,7 @@ router.post('/:id/status', async (req, res, next) => {
 
 // =============================================================
 // POST /api/visits/:id/assign  (technician_lead only)
-// Leads/managers assign an upcoming visit to a specific technician.
+// Leads/managers assign a visit in progress (draft) to a specific technician; submitted visits are history.
 // =============================================================
 router.post('/:id/assign', requireRole('technician_lead'), async (req, res, next) => {
   try {
@@ -207,6 +217,9 @@ router.post('/:id/assign', requireRole('technician_lead'), async (req, res, next
 
     const visit = await db.getVisitById(visitId);
     if (!visit) return res.status(404).json({ error: 'Visit not found' });
+    if (visit.status !== 'draft') {
+      return res.status(409).json({ error: 'Only a visit in progress can be assigned. This visit has already been submitted.' });
+    }
 
     const updated = await db.assignVisit(visitId, technicianId);
     res.json(updated);

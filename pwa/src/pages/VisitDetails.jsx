@@ -3,24 +3,11 @@
 // This component PATCHes /api/visits/:id whenever fields change (debounced 800ms).
 import { useState, useEffect, useRef } from 'react';
 import { updateVisit, getVisit, createReading, getStationLastVisit, isTransientError } from '../services/api.js';
-import { parseSiteNotes } from '../utils/prefill.js';
+import { parseSiteNotes, SITE_PROMPTS } from '../utils/prefill.js';
 import CopyLastPill from '../components/CopyLastPill.jsx';
 import { enqueueOp, enqueueOpReplacing, getOps, overlayPending, onOpSynced } from '../services/outbox.js';
 
-const PROMPTS = [
-  {
-    id: 'access',
-    label: 'Site access',
-    allClear: 'No issues',     // cannot be combined with any reported problem
-    options: ['No issues', 'Gate locked — used key', 'Road flooded', 'Road damaged', '4x4 required', 'Other'],
-  },
-  {
-    id: 'equipment',
-    label: 'Equipment',
-    allClear: 'All good',      // cannot be combined with any reported problem
-    options: ['All good', 'Minor corrosion', 'Vandalism noted', 'Animal damage', 'Flooding near sensor', 'Equipment missing'],
-  },
-];
+const PROMPTS = SITE_PROMPTS;
 
 const DANGER_OPTIONS = new Set(['Vandalism noted', 'Animal damage', 'Equipment missing', 'Flooding near sensor']);
 

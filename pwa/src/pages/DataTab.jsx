@@ -118,7 +118,7 @@ export default function DataTab() {
 
         {stations.length === 0 && (
           <div style={{ textAlign: 'center', paddingTop: 48, fontSize: 13, color: 'var(--color-text-light)' }}>
-            No {family} stations available.
+            No stations available.
           </div>
         )}
 

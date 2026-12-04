@@ -1,7 +1,18 @@
 // "New version available" — shown only when a new build is waiting. The service worker is not swapped
 // automatically, so a technician is never switched to new code in the middle of a visit. Everything
 // entered is stored on the device, so updating at a convenient moment loses nothing.
+import { useState } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
+
+// Tell the waiting service worker to take over, then reload. Used if the normal update path has not
+// reloaded the page after a few seconds (it can miss a worker that was installed by another tab).
+async function forceUpdate() {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    reg?.waiting?.postMessage({ type: 'SKIP_WAITING' });
+  } catch { /* reload anyway */ }
+  window.location.reload();
+}
 
 export default function UpdatePrompt() {
   const {
@@ -14,7 +25,15 @@ export default function UpdatePrompt() {
     },
   });
 
+  const [updating, setUpdating] = useState(false);
+
   if (!needRefresh) return null;
+
+  function update() {
+    setUpdating(true);
+    updateServiceWorker(true);
+    setTimeout(forceUpdate, 3000);
+  }
 
   return (
     <div
@@ -30,12 +49,12 @@ export default function UpdatePrompt() {
         A new version is ready.
       </div>
       <button
-        onClick={() => updateServiceWorker(true)}
+        onClick={update} disabled={updating}
         style={{
           background: '#fff', color: '#0D1B2E', border: 'none', borderRadius: 8,
           height: 32, padding: '0 12px', fontSize: 12, fontWeight: 700, flexShrink: 0 }}
       >
-        Update
+        {updating ? 'Updating…' : 'Update'}
       </button>
     </div>
   );
