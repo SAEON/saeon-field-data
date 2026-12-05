@@ -291,6 +291,43 @@ async function countSubmittedVisits(technicianId, family = null) {
   return result.rows[0].n;
 }
 
+// The signed-in person's own activity for the home screen. Visits count the same way as "My visits":
+// submitted, approved or flagged (drafts and cancelled visits are not counted). Months and years are SA time.
+async function getMyVisitSummary(technicianId) {
+  const DONE = `fv.status IN ('submitted', 'approved', 'flagged')`;
+  const LOCAL = `(fv.visited_at AT TIME ZONE 'Africa/Johannesburg')`;
+  const NOW   = `(now() AT TIME ZONE 'Africa/Johannesburg')`;
+  const [counts, byFamily, files, last] = await Promise.all([
+    pool.query(`
+      SELECT COUNT(*) FILTER (WHERE date_trunc('month', ${LOCAL}) = date_trunc('month', ${NOW}))::int AS month,
+             COUNT(*) FILTER (WHERE date_trunc('year',  ${LOCAL}) = date_trunc('year',  ${NOW}))::int AS year,
+             COUNT(*)::int AS total
+      FROM   field_visits fv
+      WHERE  fv.technician_id = $1 AND ${DONE}`, [technicianId]),
+    pool.query(`
+      SELECT s.data_family, COUNT(*)::int AS n
+      FROM   field_visits fv JOIN stations s ON s.id = fv.station_id
+      WHERE  fv.technician_id = $1 AND ${DONE}
+      GROUP  BY s.data_family`, [technicianId]),
+    pool.query(`
+      SELECT COUNT(*) FILTER (WHERE ${DONE})::int AS uploaded,
+             COUNT(*) FILTER (WHERE uf.parse_status = 'error' OR uf.rainfall_status = 'error')::int AS failing
+      FROM   uploaded_files uf JOIN field_visits fv ON fv.id = uf.visit_id
+      WHERE  fv.technician_id = $1`, [technicianId]),
+    pool.query(`
+      SELECT fv.id, fv.visited_at, s.display_name AS station_name, s.data_family
+      FROM   field_visits fv JOIN stations s ON s.id = fv.station_id
+      WHERE  fv.technician_id = $1 AND ${DONE}
+      ORDER  BY fv.visited_at DESC LIMIT 1`, [technicianId]),
+  ]);
+  return {
+    visits:     counts.rows[0],
+    by_family:  Object.fromEntries(byFamily.rows.map(r => [r.data_family, r.n])),
+    files:      files.rows[0],
+    last_visit: last.rows[0] || null,
+  };
+}
+
 async function getAllVisits({ stationId, status, technicianId, stationQuery, before, family, needsAttention, limit = 100 } = {}) {
   const params = [];
   const clauses = [];
@@ -745,6 +782,11 @@ async function deleteMeasurementsByFile(fileId) {
   await pool.query(`DELETE FROM raw_measurements WHERE file_id = $1`, [fileId]);
 }
 
+async function countFilesByStoragePath(storagePath) {
+  const result = await pool.query(`SELECT count(*)::int AS n FROM uploaded_files WHERE storage_path = $1`, [storagePath]);
+  return result.rows[0].n;
+}
+
 async function deleteUploadedFile(id) {
   const result = await pool.query(
     `DELETE FROM uploaded_files WHERE id = $1 RETURNING *`,
@@ -753,17 +795,17 @@ async function deleteUploadedFile(id) {
   return result.rows[0] || null;
 }
 
-// Returns all storage paths then deletes uploaded_files + manual_readings + the visit itself.
+// Returns the visit's files (storage_path, parse_status) then deletes uploaded_files + manual_readings + the visit itself.
 // Only call this for status='draft' visits.
 async function deleteDraftVisit(visitId) {
   const files = await pool.query(
-    `SELECT storage_path FROM uploaded_files WHERE visit_id = $1`,
+    `SELECT storage_path, parse_status FROM uploaded_files WHERE visit_id = $1`,
     [visitId]
   );
   await pool.query(`DELETE FROM uploaded_files   WHERE visit_id = $1`, [visitId]);
   await pool.query(`DELETE FROM manual_readings  WHERE visit_id = $1`, [visitId]);
   await pool.query(`DELETE FROM field_visits     WHERE id = $1`,       [visitId]);
-  return files.rows.map(r => r.storage_path);
+  return files.rows;
 }
 
 
@@ -1372,13 +1414,13 @@ async function getGroundwaterStationsMissingDipper() {
 }
 
 async function getFilesWithParseErrors({ technicianId } = {}) {
-  // When technicianId is supplied, scope to files belonging to stations
-  // assigned to that technician — used for the technician's own error feed.
+  // When technicianId is supplied, scope to files on stations assigned to that technician
+  // or files they uploaded themselves — used for the technician's own error feed.
   const params = [];
   let where = `WHERE (uf.parse_status = 'error' OR uf.rainfall_status = 'error')`;
   if (technicianId != null) {
     params.push(technicianId);
-    where += ` AND s.assigned_technician_id = $${params.length}`;
+    where += ` AND (s.assigned_technician_id = $${params.length} OR fv.technician_id = $${params.length})`;
   }
   const result = await pool.query(
     `SELECT uf.id, uf.original_name, uf.parse_error, uf.rainfall_error, uf.uploaded_at,
@@ -1386,7 +1428,8 @@ async function getFilesWithParseErrors({ technicianId } = {}) {
             s.display_name AS station_name,
             s.data_family,
             u.full_name    AS technician_name,
-            CASE WHEN uf.parse_status = 'error' THEN 'parse' ELSE 'rainfall' END AS error_type
+            fv.technician_id,
+            CASE WHEN uf.parse_status = 'error' THEN 'parse' ELSE 'calculation' END AS error_type
      FROM   uploaded_files uf
      JOIN   field_visits fv ON fv.id = uf.visit_id
      JOIN   stations     s  ON s.id  = fv.station_id
@@ -1601,7 +1644,20 @@ async function getCalibrationPeriodsForStation(stationId) {
   return result.rows;
 }
 
-async function setRainfallStatusForStation(stationId, status, error = null) {
+// Who uploaded the station's files that currently carry a calculation error (they may rerun the calculation).
+async function getCalcErrorUploaders(stationId) {
+  const result = await pool.query(
+    `SELECT DISTINCT fv.technician_id
+     FROM   uploaded_files uf
+     JOIN   field_visits fv ON fv.id = uf.visit_id
+     WHERE  fv.station_id = $1 AND uf.rainfall_status = 'error'`,
+    [stationId]
+  );
+  return result.rows.map(r => r.technician_id);
+}
+
+// Records the station calculation outcome (rainfall totals or groundwater levels) on all its read files.
+async function setCalcStatusForStation(stationId, status, error = null) {
   await pool.query(
     `UPDATE uploaded_files
      SET    rainfall_status = $2,
@@ -2037,13 +2093,33 @@ async function upsertPendingColumnMapping(rawName, { dataFamily, sourceFileId, s
     INSERT INTO column_name_mappings (raw_name, status, data_family, source_file_id, station_id, uz_units, uz_measure)
     VALUES ($1, 'pending', $2, $3, $4, $5, $6)
     ON CONFLICT (raw_name) DO UPDATE
-      SET status         = 'pending',
-          source_file_id = COALESCE(column_name_mappings.source_file_id, EXCLUDED.source_file_id),
+      SET source_file_id = COALESCE(column_name_mappings.source_file_id, EXCLUDED.source_file_id),
           station_id     = COALESCE(column_name_mappings.station_id,     EXCLUDED.station_id),
           uz_units       = COALESCE(column_name_mappings.uz_units,       EXCLUDED.uz_units),
           uz_measure     = COALESCE(column_name_mappings.uz_measure,     EXCLUDED.uz_measure)
-      WHERE column_name_mappings.status != 'active'
+      WHERE column_name_mappings.status = 'pending'   -- active stays mapped; ignored stays ignored
   `, [normalizedName, dataFamily || null, sourceFileId || null, stationId || null, uzUnits || null, uzMeasure || null]);
+  // Remember every file that raised this name, so its uploader sees it in Pheno
+  if (sourceFileId) {
+    await pool.query(`
+      INSERT INTO column_mapping_files (mapping_id, file_id)
+      SELECT id, $2 FROM column_name_mappings WHERE raw_name = $1
+      ON CONFLICT DO NOTHING
+    `, [normalizedName, sourceFileId]);
+  }
+}
+
+// True when the user uploaded one of the files that raised this column name (uploader = the visit's technician).
+async function isMappingFromUser(mappingId, userId) {
+  const result = await pool.query(`
+    SELECT 1
+    FROM   column_mapping_files cmf
+    JOIN   uploaded_files uf ON uf.id = cmf.file_id
+    JOIN   field_visits   fv ON fv.id = uf.visit_id
+    WHERE  cmf.mapping_id = $1 AND fv.technician_id = $2
+    LIMIT  1
+  `, [mappingId, userId]);
+  return result.rowCount > 0;
 }
 
 async function flagFileUnmappedColumns(fileId) {
@@ -2060,17 +2136,81 @@ async function clearFileUnmappedColumns(fileId) {
   );
 }
 
-async function getPendingColumnMappings() {
+// Column names with the given status ('pending' or 'ignored').
+// userId: only names raised by files that user uploaded. Omit for all (data managers with the admin flag).
+async function getColumnMappingsByStatus(status, { userId = null } = {}) {
+  const params = [status];
+  let mine = '';
+  if (userId != null) {
+    params.push(userId);
+    mine = `AND EXISTS (
+      SELECT 1 FROM column_mapping_files cmf
+      JOIN uploaded_files ouf ON ouf.id = cmf.file_id
+      JOIN field_visits   ofv ON ofv.id = ouf.visit_id
+      WHERE cmf.mapping_id = cnm.id AND ofv.technician_id = $2)`;
+  }
   const result = await pool.query(`
     SELECT cnm.id, cnm.raw_name, cnm.data_family, cnm.uz_units, cnm.uz_measure, cnm.created_at,
+           cnm.resolved_at, ru.full_name AS resolved_by_name,
            s.display_name AS station_name,
            uf.original_name AS source_file_name
     FROM column_name_mappings cnm
     LEFT JOIN stations s        ON s.id  = cnm.station_id
     LEFT JOIN uploaded_files uf ON uf.id = cnm.source_file_id
-    WHERE cnm.status = 'pending'
-    ORDER BY cnm.created_at DESC
-  `);
+    LEFT JOIN users ru          ON ru.id = cnm.resolved_by
+    WHERE cnm.status = $1
+    ${mine}
+    ORDER BY COALESCE(cnm.resolved_at, cnm.created_at) DESC
+  `, params);
+  return result.rows;
+}
+
+function getPendingColumnMappings(opts) {
+  return getColumnMappingsByStatus('pending', opts);
+}
+
+// Lower-cased names someone chose to ignore: they never return to the pending list or flag a file.
+async function getIgnoredColumnNames() {
+  const result = await pool.query(`SELECT raw_name FROM column_name_mappings WHERE status = 'ignored'`);
+  return new Set(result.rows.map(r => r.raw_name.toLowerCase()));
+}
+
+// Ignored → pending again (undo). Files that raised the name get their warning back.
+async function restoreColumnMapping(id) {
+  const result = await pool.query(`
+    UPDATE column_name_mappings
+    SET status = 'pending', resolved_by = NULL, resolved_at = NULL
+    WHERE id = $1 AND status = 'ignored'
+    RETURNING *
+  `, [id]);
+  if (result.rows[0]) {
+    await pool.query(`
+      UPDATE uploaded_files SET has_unmapped_columns = true
+      WHERE id IN (SELECT file_id FROM column_mapping_files WHERE mapping_id = $1) AND parse_status = 'parsed'
+    `, [id]);
+  }
+  return result.rows[0] || null;
+}
+
+// After a name is ignored: files that raised it lose their warning unless another name of theirs is still pending.
+async function clearUnmappedFlagsAfterIgnore(id) {
+  await pool.query(`
+    UPDATE uploaded_files uf SET has_unmapped_columns = false
+    WHERE uf.id IN (SELECT file_id FROM column_mapping_files WHERE mapping_id = $1)
+      AND NOT EXISTS (
+        SELECT 1 FROM column_mapping_files c2
+        JOIN column_name_mappings m2 ON m2.id = c2.mapping_id
+        WHERE c2.file_id = uf.id AND m2.status = 'pending')
+  `, [id]);
+}
+
+// Read files that raised this name (used when it is mapped, so its readings are filled in).
+async function getFilesForMapping(id) {
+  const result = await pool.query(`
+    SELECT uf.* FROM uploaded_files uf
+    JOIN column_mapping_files cmf ON cmf.file_id = uf.id
+    WHERE cmf.mapping_id = $1 AND uf.parse_status = 'parsed'
+  `, [id]);
   return result.rows;
 }
 
@@ -2088,7 +2228,7 @@ async function ignoreColumnMapping(id, resolvedBy) {
   const result = await pool.query(`
     UPDATE column_name_mappings
     SET status = 'ignored', resolved_by = $2, resolved_at = NOW()
-    WHERE id = $1
+    WHERE id = $1 AND status = 'pending'
     RETURNING *
   `, [id, resolvedBy || null]);
   return result.rows[0];
@@ -2164,6 +2304,7 @@ async function updateColumnMappingNodes(id, nodes) {
 
 module.exports = {
   countSubmittedVisits,
+  getMyVisitSummary,
   // Stations
   getAllStations,
   getBarologgerStations,
@@ -2205,13 +2346,15 @@ module.exports = {
   getUnparsedFiles,
   deleteMeasurementsByFile,
   deleteUploadedFile,
+  countFilesByStoragePath,
   deleteDraftVisit,
   // Readings
   createManualReading,
   deleteReadingByType,
   getReadingsByVisit,
   // Rainfall processing
-  setRainfallStatusForStation,
+  setCalcStatusForStation,
+  getCalcErrorUploaders,
   getRawTipsForStation,
   getRawTipsForStationFiltered,
   getVisitTimestampsForStation,
@@ -2294,6 +2437,12 @@ module.exports = {
   flagFileUnmappedColumns,
   clearFileUnmappedColumns,
   getPendingColumnMappings,
+  getColumnMappingsByStatus,
+  getIgnoredColumnNames,
+  restoreColumnMapping,
+  clearUnmappedFlagsAfterIgnore,
+  getFilesForMapping,
+  isMappingFromUser,
   resolveColumnMapping,
   ignoreColumnMapping,
   getAllActiveMappings,

@@ -3,7 +3,7 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import ProfileButton from '../auth/ProfileSheet.jsx';
 import { useOutboxStatus } from '../hooks/useSyncEngine.js';
 import { loadDraft } from '../hooks/useDraftVisit.js';
-import { getFilesWithErrors, getVisits, getPendingColumnMappings, getNetworkCalibrationReview } from '../services/api.js';
+import { getFilesWithErrors, getVisits, getPendingColumnMappings, getNetworkCalibrationReview, getMyVisitSummary } from '../services/api.js';
 import { useStream } from '../stream/StreamContext.jsx';
 import { STREAMS, streamForFamily, stationStatus, isLate } from '../streams.js';
 import FaqPage from './FaqPage.jsx';
@@ -153,6 +153,65 @@ function useRecentVisits(userId, count) {
 
 const fmtDay = v => new Date(v).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' });
 
+// ── Your activity: the signed-in person's own visits and files ─────────────
+function useMySummary(userId) {
+  const [summary, setSummary] = useState(null);
+  useEffect(() => {
+    if (!userId) return undefined;
+    let alive = true;
+    getMyVisitSummary().then(s => { if (alive) setSummary(s); }).catch(() => {});
+    return () => { alive = false; };
+  }, [userId]);
+  return summary;
+}
+
+function Stat({ value, label }) {
+  return (
+    <div style={{ flex: '1 1 90px', minWidth: 0 }}>
+      <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--color-text-dark)', fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>{value}</div>
+      <div style={{ fontSize: 12, color: 'var(--color-text-light)', marginTop: 2 }}>{label}</div>
+    </div>
+  );
+}
+
+function MyActivity({ summary, onOpenVisit }) {
+  if (!summary) return null;
+  const { visits, by_family: byFamily, files, last_visit: last } = summary;
+  const perStream = STREAMS
+    .filter(s => !s.comingSoon && byFamily?.[s.family] > 0)
+    .map(s => `${s.label} ${byFamily[s.family]}`);
+  const lastStream = last ? streamForFamily(last.data_family) : null;
+  return (
+    <section style={{ ...card, marginTop: 16, gap: 10 }} aria-label="Your activity">
+      <h2 style={{ fontSize: 11, fontWeight: 500, color: 'var(--color-text-light)', margin: 0 }}>Your activity</h2>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+        <Stat value={visits.month} label="Visits this month" />
+        <Stat value={visits.year}  label="Visits this year" />
+        <Stat value={visits.total} label="Visits in total" />
+        <Stat value={files.uploaded} label="Files uploaded" />
+      </div>
+      {(perStream.length > 0 || last || files.failing > 0) && (
+        <div style={{ fontSize: 12, color: 'var(--color-text-med)', display: 'flex', flexDirection: 'column', gap: 3,
+          borderTop: '1px solid var(--color-border)', paddingTop: 8 }}>
+          {perStream.length > 0 && <div>{perStream.join(' · ')}</div>}
+          {last && (
+            <div>
+              Last visit:{' '}
+              <button onClick={() => lastStream && onOpenVisit(lastStream.id, last.id)}
+                style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', fontWeight: 500,
+                  color: 'var(--color-navy)', cursor: lastStream ? 'pointer' : 'default' }}>
+                {last.station_name}
+              </button>
+              {' · '}{fmtDay(last.visited_at)}
+            </div>
+          )}
+          {files.failing > 0 && <div>{files.failing} of your files could not be read. See the Errors tab.</div>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function RecentActivity({ visits, showWho, onOpen }) {
   if (!visits.length) return null;
   return (
@@ -201,6 +260,7 @@ export default function StreamPicker() {
   const mine      = auth?.role === 'technician';
   const isManager = auth?.role === 'data_manager';
   const recent    = useRecentVisits(auth?.id, mine ? 3 : 5);
+  const summary   = useMySummary(auth?.id);
   // Needs attention: everyone sees their open visit and sync status; the oversight items are for admins
   // only, so nothing else is fetched for anyone else
   const showAttention = !!auth?.isAdmin;
@@ -352,6 +412,9 @@ export default function StreamPicker() {
               ))}
             </div>
             {soon.map(s => <ComingSoonStrip key={s.id} stream={s} />)}
+
+            <MyActivity summary={summary}
+              onOpenVisit={(streamId, visitId) => chooseStream(streamId, { tab: 'history', visitId })} />
 
             <RecentActivity visits={recent} showWho={!mine}
               onOpen={(streamId, visitId) => chooseStream(streamId, { tab: 'history', visitId })} />

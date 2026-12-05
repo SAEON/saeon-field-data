@@ -2,8 +2,7 @@ const express = require('express');
 const router  = express.Router();
 const db      = require('../db/queries');
 const { requireAuth } = require('../middleware/auth');
-const { log } = require('../middleware/logger');
-const { processRainfall } = require('../processors/rainfall');
+const { calculateInBackground } = require('../services/stationFiles');
 
 router.use(requireAuth);
 
@@ -70,11 +69,7 @@ router.post('/:id/instruments', async (req, res, next) => {
 
     // Rainfall reprocess — calibration may have changed
     if (station.data_family === 'rainfall' && instrument_type === 'raingauge') {
-      setImmediate(() =>
-        processRainfall(stationId).catch(e =>
-          log.error('Rainfall reprocess failed', { station_id: stationId, err: e })
-        )
-      );
+      setImmediate(() => calculateInBackground(stationId, 'rainfall'));   // records the outcome on the files
     }
 
     res.status(201).json(record);

@@ -976,8 +976,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       {/* ── Data tab (read-only rainfall + parse errors for own stations) ─ */}
       {activeTab === 'data' && <DataTab />}
 
-      {/* ── Errors tab (own stations only, no delete) ───────────────── */}
-      {activeTab === 'errors' && <ErrorsTab canDelete={false} />}
+      {/* ── Errors tab (own stations; resolve only files you uploaded) ─ */}
+      {activeTab === 'errors' && <ErrorsTab />}
 
       {/* ── Bottom nav (always visible) ─────────────────────────────── */}
       <BottomNav

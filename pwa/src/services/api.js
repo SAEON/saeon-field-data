@@ -124,6 +124,11 @@ export function getVisit(visitId) {
 
 // The "My visits" number on the station list: kept on the device so it still shows with no signal
 // Visits the signed-in user has submitted, in one stream when family is given (drafts never count)
+// The signed-in user's own activity for the home screen; the last copy is kept for when there is no signal
+export function getMyVisitSummary() {
+  return cachedGet('visits:summary', () => request('/api/visits/summary'));
+}
+
 export function getMyVisitCount(family = null) {
   const qs = family ? `?family=${encodeURIComponent(family)}` : '';
   return cachedGet(`visits:count:${family || 'all'}`, async () => (await request(`/api/visits/count${qs}`)).count);
@@ -208,6 +213,14 @@ export function getVisitDetail(visitId) {
 
 export function reparseFile(fileId) {
   return request(`/api/files/${fileId}/reparse`, { method: 'POST' });
+}
+
+// Swap a file that has errors for the corrected one. Same upload timeout as uploadFile.
+export function replaceFile(fileId, file) {
+  const form = new FormData();
+  form.append('file', file);
+  const timeoutMs = Math.min(10 * 60 * 1000, Math.max(60 * 1000, Math.ceil((file.size || 0) / 20000) * 1000));
+  return request(`/api/files/${fileId}/replace`, { method: 'POST', body: form, timeoutMs });
 }
 
 export function deleteFile(fileId) {
@@ -317,8 +330,9 @@ export function getStationRainfallSummary(stationId, { from, to } = {}) {
   return request(`/api/stations/${stationId}/rainfall/summary?${params}`);
 }
 
-export function processStationRainfall(stationId) {
-  return request(`/api/stations/${stationId}/rainfall/process`, { method: 'POST' });
+// Rerun the station's calculation (rainfall totals or groundwater levels); waits for the result.
+export function recalculateStation(stationId) {
+  return request(`/api/stations/${stationId}/calculate`, { method: 'POST', timeoutMs: 2 * 60 * 1000 });
 }
 
 export function getStationGaps(stationId) {
@@ -539,6 +553,15 @@ export function ignoreColumnMapping(id) {
   return request(`/api/column-mappings/${id}/ignore`, {
     method: 'POST',
   });
+}
+
+// Column names someone chose to ignore (same scope as pending): can be restored or mapped
+export function getIgnoredColumnMappings() {
+  return request('/api/column-mappings/ignored');
+}
+
+export function restoreColumnMapping(id) {
+  return request(`/api/column-mappings/${id}/restore`, { method: 'POST' });
 }
 
 export function getActiveMappings() {

@@ -1,10 +1,9 @@
-// rainfall.js — query processed rainfall data and trigger re-processing.
+// rainfall.js — query processed rainfall data. Rerunning the calculation lives in calculation.js.
 
 const express = require('express');
 const router  = express.Router();
 const db      = require('../db/queries');
-const { requireAuth, requireRole } = require('../middleware/auth');
-const { processRainfall } = require('../processors/rainfall');
+const { requireAuth } = require('../middleware/auth');
 
 const VALID_RESOLUTIONS = ['5min', '10min', 'hourly', 'daily', 'saws_daily', 'monthly', 'yearly'];
 
@@ -57,20 +56,6 @@ router.get('/:id/gaps', async (req, res, next) => {
   }
 });
 
-// POST /api/stations/:id/rainfall/process
-router.post('/:id/rainfall/process', requireRole('technician_lead'), async (req, res, next) => {
-  try {
-    const stationId = parseInt(req.params.id, 10);
-    const station   = await db.getStationById(stationId);
-
-    if (!station)                            return res.status(404).json({ error: 'Station not found' });
-    if (station.data_family !== 'rainfall')  return res.status(400).json({ error: 'Not a rainfall station' });
-
-    const result = await processRainfall(stationId);
-    res.json({ ok: true, station_id: stationId, ...result });
-  } catch (err) {
-    next(err);
-  }
-});
+// POST /api/stations/:id/rainfall/process → routes/calculation.js (shared with groundwater)
 
 module.exports = router;

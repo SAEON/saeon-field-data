@@ -4,7 +4,7 @@ const express = require('express');
 const router  = express.Router();
 const db      = require('../db/queries');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { processGroundwater } = require('../processors/groundwater');
+const { calculateStation } = require('../services/stationFiles');
 
 router.use(requireAuth);
 
@@ -40,8 +40,14 @@ router.get('/:id/groundwater', async (req, res, next) => {
 router.post('/:id/groundwater/process', requireRole('data_manager'), async (req, res, next) => {
   try {
     const stationId = parseInt(req.params.id, 10);
-    const result = await processGroundwater(stationId);
-    res.json({ station_id: stationId, ...result });
+    const station = await db.getStationById(stationId);
+    if (!station) return res.status(404).json({ error: 'Station not found' });
+    try {
+      const result = await calculateStation(stationId, 'groundwater');   // records the outcome on the files
+      res.json({ station_id: stationId, ...result });
+    } catch (e) {
+      res.status(422).json({ error: e.message });
+    }
   } catch (err) {
     next(err);
   }

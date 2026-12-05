@@ -9,9 +9,7 @@ const { log } = require('../middleware/logger');
 router.use(requireAuth);
 const path    = require('path');
 const db      = require('../db/queries');
-const { processRainfall }    = require('../processors/rainfall');
-const { processGaps }        = require('../processors/gaps');
-const { processGroundwater } = require('../processors/groundwater');
+const { reprocessStation, unlinkIfUnused } = require('../services/stationFiles');
 
 // Multer — store in memory so we can hash before writing to disk
 const upload = multer({ storage: multer.memoryStorage() });
@@ -43,8 +41,38 @@ function buildStoragePath(fileHash, originalName, uploadedAt) {
   return path.join(dir, `${fileHash}_${originalName}`);
 }
 
+// Write an upload to disk, or reuse the copy already stored for identical content.
+async function storeFile(fileHash, file) {
+  const anyExisting = await db.getFileByHash(fileHash);
+  if (anyExisting?.storage_path && fs.existsSync(anyExisting.storage_path)) return anyExisting.storage_path;
+  const storagePath = buildStoragePath(fileHash, file.originalname, new Date());
+  fs.writeFileSync(storagePath, file.buffer);
+  return storagePath;
+}
+
+// Logger file types a replacement may have, per station type (matches the upload screen).
+const REPLACE_FORMATS = {
+  met:         { formats: ['campbell_toa5', 'saeon_stom', 'hobo_csv'], label: 'Campbell .dat or STOM / HOBO .csv files' },
+  rainfall:    { formats: ['hobo_csv'],                               label: 'HOBOware .csv files' },
+  groundwater: { formats: ['solinst_xle'],                            label: 'Solinst .xle files' },
+};
+
+// A file shown in the Errors tab: it could not be read, or its rainfall processing failed.
+function hasError(fileRecord) {
+  return fileRecord.parse_status === 'error' || fileRecord.rainfall_status === 'error';
+}
+
+// Errors on a file are resolved (reparse, delete, replace) only by the person who uploaded it
+// or a data manager with the admin flag. The uploader is the visit's technician.
+async function canResolveErrors(user, fileRecord) {
+  if (user.isAdmin && user.roles?.[0] === 'data_manager') return true;
+  const visit = await db.getVisitById(fileRecord.visit_id);
+  return visit?.technician_id === user.id;
+}
+const NOT_YOURS = 'Only the person who uploaded this file or a data manager with admin rights can resolve its errors.';
+
 // Async background parser — called after response is sent
-async function parseInBackground(fileRecord, visitId) {
+async function parseInBackground(fileRecord, visitId, opts = {}) {
   const format = fileRecord.file_format;
 
   // Parsers are loaded dynamically. If a parser does not exist yet, skip silently.
@@ -178,22 +206,28 @@ async function parseInBackground(fileRecord, visitId) {
     });
 
     // ── Flag unmapped columns ─────────────────────────────────────────────────
+    // Every unrecognised name is recorded (and linked to this file). Names someone chose to ignore stay ignored
+    // and do not count towards the file's "unrecognised columns" warning.
     const unmapped = meta.unmappedColumns || [];
     if (unmapped.length > 0) {
-      await db.flagFileUnmappedColumns(fileRecord.id);
+      const ignored = await db.getIgnoredColumnNames();
+      const nameOf  = col => (typeof col === 'string' ? col : col.name);
       for (const col of unmapped) {
-        const rawName   = typeof col === 'string' ? col : col.name;
-        const uzUnits   = typeof col === 'object' ? col.uz_units   : null;
-        const uzMeasure = typeof col === 'object' ? col.uz_measure : null;
-        await db.upsertPendingColumnMapping(rawName, {
+        await db.upsertPendingColumnMapping(nameOf(col), {
           dataFamily:   visit.data_family,
           sourceFileId: fileRecord.id,
           stationId:    visit.station_id,
-          uzUnits,
-          uzMeasure,
+          uzUnits:      typeof col === 'object' ? col.uz_units   : null,
+          uzMeasure:    typeof col === 'object' ? col.uz_measure : null,
         });
       }
-      log.warn('[parse] Unmapped columns flagged', { file_id: fileRecord.id, columns: unmapped });
+      const open = unmapped.filter(col => !ignored.has(String(nameOf(col)).toLowerCase()));
+      if (open.length > 0) {
+        await db.flagFileUnmappedColumns(fileRecord.id);
+        log.warn('[parse] Unmapped columns flagged', { file_id: fileRecord.id, columns: open });
+      } else {
+        await db.clearFileUnmappedColumns(fileRecord.id);
+      }
     } else {
       await db.clearFileUnmappedColumns(fileRecord.id);
     }
@@ -221,42 +255,16 @@ async function parseInBackground(fileRecord, visitId) {
     }
 
     // Trigger gap and rainfall processing after a successful parse
-    if (visit?.data_family === 'groundwater') {
-      processGroundwater(visit.station_id)
-        .then(r => {
-          log.info('[gw] Complete', { station_id: visit.station_id, ...r });
-          return db.getStationsByBaroStationId(visit.station_id);
-        })
-        .then(dependents => {
-          for (const { id } of dependents) {
-            processGroundwater(id)
-              .then(r  => log.info('[gw] Cascade complete', { station_id: id, baro_station_id: visit.station_id, ...r }))
-              .catch(e => log.error('[gw] Cascade failed',   { station_id: id, baro_station_id: visit.station_id, error: e.message }));
-          }
-        })
-        .catch(e => log.error('[gw] Processing failed', { station_id: visit.station_id, error: e.message }));
-    }
-
-    if (visit?.data_family === 'rainfall') {
-      processGaps(visit.station_id)
-        .then(() => log.info('[gaps] Complete', { station_id: visit.station_id }))
-        .catch(e  => log.error('[gaps] Processing failed', { station_id: visit.station_id, error: e.message }));
-
-      log.info('[rainfall] Processing triggered', { station_id: visit.station_id, file_id: fileRecord.id });
-      db.setRainfallStatusForStation(visit.station_id, 'pending').catch(() => {});
-      processRainfall(visit.station_id)
-        .then(r => {
-          log.info('[rainfall] Complete', { station_id: visit.station_id, ...r });
-          db.setRainfallStatusForStation(visit.station_id, 'done').catch(() => {});
-        })
-        .catch(e => {
-          log.error('[rainfall] Processing failed', { station_id: visit.station_id, error: e.message });
-          db.setRainfallStatusForStation(visit.station_id, 'error', e.message).catch(() => {});
-        });
-    }
+    reprocessStation(visit);
   } catch (err) {
     log.error('[parse] Failed', { file_id: fileRecord.id, error: err.message, stack: err.stack?.split('\n')[1]?.trim() });
     await db.updateFileParseError(fileRecord.id, err.message);
+    // A replacement removed the old file's readings: recalculate even though the new file failed,
+    // so derived results no longer include data that is gone.
+    if (opts.reprocessOnFailure) {
+      db.getVisitById(visitId).then(v => reprocessStation(v))
+        .catch(e => log.error('[parse] Reprocess after failure failed', { file_id: fileRecord.id, error: e.message }));
+    }
   }
 }
 
@@ -311,15 +319,7 @@ router.post('/:id/files', upload.single('file'), async (req, res, next) => {
     }
 
     // Check if the file already exists on disk from a previous visit (same content, different visit)
-    const uploadedAt  = new Date();
-    const anyExisting = await db.getFileByHash(fileHash);
-    const storagePath = anyExisting?.storage_path && fs.existsSync(anyExisting.storage_path)
-      ? anyExisting.storage_path  // reuse existing file on disk — no re-write needed
-      : buildStoragePath(fileHash, req.file.originalname, uploadedAt);
-
-    if (!anyExisting?.storage_path || !fs.existsSync(anyExisting.storage_path)) {
-      fs.writeFileSync(storagePath, req.file.buffer);
-    }
+    const storagePath = await storeFile(fileHash, req.file);
 
     // Insert DB record
     const fileRecord = await db.createUploadedFile({
@@ -361,6 +361,9 @@ router.post('/:id/reparse', requireRole('technician'), async (req, res, next) =>
     if (!fs.existsSync(fileRecord.storage_path)) {
       return res.status(404).json({ error: 'File not found on disk — cannot reparse' });
     }
+    if (hasError(fileRecord) && !(await canResolveErrors(req.user, fileRecord))) {
+      return res.status(403).json({ error: NOT_YOURS });
+    }
 
     // Reset status so background parse will run cleanly
     await db.resetFileToPending(fileRecord.id);
@@ -381,15 +384,92 @@ router.post('/:id/delete', requireRole('technician'), async (req, res, next) => 
   try {
     const fileRecord = await db.getFileById(parseInt(req.params.id, 10));
     if (!fileRecord) return res.status(404).json({ error: 'File not found' });
+    if (hasError(fileRecord) && !(await canResolveErrors(req.user, fileRecord))) {
+      return res.status(403).json({ error: NOT_YOURS });
+    }
 
     // CASCADE on file_id FK removes raw_measurements automatically
     await db.deleteUploadedFile(fileRecord.id);
+    await unlinkIfUnused(fileRecord.storage_path);
 
-    if (fs.existsSync(fileRecord.storage_path)) {
-      fs.unlinkSync(fileRecord.storage_path);
+    // The file's readings are gone: recalculate the station's results so they no longer include them
+    if (fileRecord.parse_status === 'parsed') {
+      db.getVisitById(fileRecord.visit_id).then(v => reprocessStation(v))
+        .catch(e => log.error('[delete] Reprocess failed', { file_id: fileRecord.id, error: e.message }));
     }
 
     res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// =============================================================
+// POST /api/files/:id/replace   (multipart field: file)
+// Swap a file that could not be read for a corrected one on the same visit. The old file, its readings
+// and its stored copy are removed, the new file is parsed, and the station's derived results are
+// recalculated. Not limited by the 7-day add-file window.
+// =============================================================
+router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded. Use multipart field name: file' });
+
+    const oldFile = await db.getFileById(parseInt(req.params.id, 10));
+    if (!oldFile) return res.status(404).json({ error: 'File not found' });
+    // Rainfall errors are set on every file at the station and usually come from processing, not one
+    // bad file: those are retried with Reparse. Only files that could not be read are replaced.
+    if (oldFile.parse_status !== 'error') {
+      return res.status(409).json({ error: 'Only files that could not be read can be replaced. Use Reparse for rainfall errors.' });
+    }
+    if (!(await canResolveErrors(req.user, oldFile))) {
+      return res.status(403).json({ error: NOT_YOURS });
+    }
+
+    const visit      = await db.getVisitById(oldFile.visit_id);
+    // Only the logger file types this kind of station produces (all of them have a parser).
+    const fileFormat = detectFileFormat(req.file.originalname, req.file.buffer);
+    const allowed    = REPLACE_FORMATS[visit.data_family];
+    if (!allowed || !allowed.formats.includes(fileFormat)) {
+      return res.status(400).json({ error: allowed ? `This station only accepts ${allowed.label}.` : 'Files on this station cannot be replaced.' });
+    }
+
+    const fileHash = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
+    if (fileHash === oldFile.file_hash) {
+      return res.status(400).json({ error: 'This is the same file that has errors. Choose the corrected file.' });
+    }
+    const sameInVisit = await db.getFileByHashAndVisit(fileHash, oldFile.visit_id);
+    if (sameInVisit) {
+      return res.status(409).json({ error: `This file is already on the visit as ${sameInVisit.original_name}.` });
+    }
+
+    const storagePath = await storeFile(fileHash, req.file);
+    const newFile = await db.createUploadedFile({
+      visitId:       oldFile.visit_id,
+      originalName:  req.file.originalname,
+      fileHash,
+      fileSizeBytes: req.file.size,
+      storagePath,
+      fileFormat,
+    });
+
+    // CASCADE on file_id FK removes the old file's raw_measurements
+    await db.deleteUploadedFile(oldFile.id);
+    await unlinkIfUnused(oldFile.storage_path);
+
+    db.recordAudit({
+      actorId: req.user.id, action: 'file.replace', targetType: 'file', targetId: newFile.id, requestId: req.id,
+      detail: {
+        visit_id: oldFile.visit_id, station_id: visit.station_id,
+        old_file_id: oldFile.id, old_name: oldFile.original_name, old_hash: oldFile.file_hash,
+        old_error: oldFile.parse_error ?? oldFile.rainfall_error ?? null,
+        new_name: newFile.original_name, new_hash: fileHash,
+      },
+    });
+    log.info('[replace] File replaced', { old_file_id: oldFile.id, new_file_id: newFile.id, visit_id: oldFile.visit_id });
+
+    res.status(201).json(newFile);
+
+    setImmediate(() => parseInBackground(newFile, newFile.visit_id, { reprocessOnFailure: true }));
   } catch (err) {
     next(err);
   }

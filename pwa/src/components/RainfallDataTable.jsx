@@ -4,7 +4,7 @@
 // Reprocess button only renders when canReprocess === true.
 
 import { useState, useEffect, useRef } from 'react';
-import { getStationRainfall, processStationRainfall, getStationGaps, getStationRawTips } from '../services/api.js';
+import { getStationRainfall, recalculateStation, getStationGaps, getStationRawTips } from '../services/api.js';
 import RainfallTipChart from './RainfallTipChart.jsx';
 
 const RESOLUTIONS = [
@@ -69,6 +69,7 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
   const [fetching,     setFetching]     = useState(false);
   const [fetchErr,     setFetchErr]     = useState(null);
   const [reprocessing, setReprocessing] = useState(false);
+  const [reprocessErr, setReprocessErr] = useState(null);
   const [refreshKey,   setRefreshKey]   = useState(0);
   const [page,         setPage]         = useState(1);
   const [pageSize,     setPageSize]     = useState(50);
@@ -102,10 +103,13 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
   function handleReprocess() {
     if (!stationId) return;
     setReprocessing(true);
-    processStationRainfall(stationId).finally(() => {
-      setReprocessing(false);
-      setRefreshKey(k => k + 1);
-    });
+    setReprocessErr(null);
+    recalculateStation(stationId)
+      .catch(err => setReprocessErr(err.message || 'Reprocess failed'))
+      .finally(() => {
+        setReprocessing(false);
+        setRefreshKey(k => k + 1);
+      });
   }
 
   // Client-side filter
@@ -204,6 +208,9 @@ export default function RainfallDataTable({ stationId, canReprocess = false }) {
             </button>
           )}
         </div>
+      )}
+      {reprocessErr && (
+        <div style={{ padding: '0 16px 6px', fontSize: 11, color: 'var(--color-error)', background: 'var(--color-surface)' }}>{reprocessErr}</div>
       )}
 
       {/* Tip count chart — daily / saws_daily / monthly / yearly only */}

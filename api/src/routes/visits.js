@@ -2,11 +2,10 @@ const express = require('express');
 const SUBMITTED = ['submitted', 'approved', 'flagged'];   // notes written before submission are locked in these states
 
 const router  = express.Router();
-const fs      = require('fs');
 const db      = require('../db/queries');
 const { requireAuth, requireRole, ROLE_HIERARCHY } = require('../middleware/auth');
 const { log } = require('../middleware/logger');
-const { processRainfall } = require('../processors/rainfall');
+const { reprocessStation, unlinkIfUnused, calculateInBackground } = require('../services/stationFiles');
 
 router.use(requireAuth);
 
@@ -73,6 +72,16 @@ router.get('/count', async (req, res, next) => {
   try {
     const family = ['rainfall', 'met', 'groundwater'].includes(req.query.family) ? req.query.family : null;
     res.json({ count: await db.countSubmittedVisits(req.user.id, family) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/visits/summary — the signed-in user's own activity (visits this month / year / all time, per stream,
+// files uploaded and failing, last visit). Own visits only, for every role.
+router.get('/summary', async (req, res, next) => {
+  try {
+    res.json(await db.getMyVisitSummary(req.user.id));
   } catch (err) {
     next(err);
   }
@@ -188,15 +197,11 @@ router.post('/:id/status', async (req, res, next) => {
         detail: { from: existing.status, to: status } });
     }
 
-    // When a rainfall visit is submitted, re-run rainfall processing async
+    // When a rainfall visit is submitted, rerun the rainfall calculation (its visit windows changed), recording the outcome
     if (status === 'submitted') {
       const station = await db.getStationById(visit.station_id);
       if (station?.data_family === 'rainfall') {
-        setImmediate(() =>
-          processRainfall(visit.station_id).catch(e =>
-            log.error('Rainfall processing failed', { station_id: visit.station_id, err: e })
-          )
-        );
+        setImmediate(() => calculateInBackground(visit.station_id, 'rainfall'));
       }
     }
 
@@ -260,16 +265,16 @@ router.post('/:id/abandon', async (req, res, next) => {
     if (visit.status !== 'draft') return res.status(409).json({ error: 'Only draft visits can be abandoned' });
     if (visit.technician_id !== req.user.id) return res.status(403).json({ error: 'You can only abandon your own draft visits' });
 
-    const storagePaths = await db.deleteDraftVisit(id);
+    const files = await db.deleteDraftVisit(id);
 
-    // Remove uploaded files from disk (best-effort — DB already cleaned up)
-    for (const p of storagePaths) {
-      if (p && fs.existsSync(p)) {
-        try { fs.unlinkSync(p); } catch { /* ignore */ }
-      }
+    // Remove stored copies no other upload shares (best-effort — DB already cleaned up)
+    for (const f of files) {
+      try { await unlinkIfUnused(f.storage_path); } catch { /* ignore */ }
     }
+    // Readings from files that were read are gone: recalculate the station's results
+    if (files.some(f => f.parse_status === 'parsed')) reprocessStation(visit);
 
-    log.info('[visit] Draft abandoned', { visit_id: id, files_deleted: storagePaths.length });
+    log.info('[visit] Draft abandoned', { visit_id: id, files_deleted: files.length });
     res.status(204).end();
   } catch (err) {
     next(err);

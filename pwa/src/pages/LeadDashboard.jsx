@@ -10,6 +10,7 @@ import { ErrorsTab }   from './ManagerDashboard.jsx';
 import { FieldApp, HomeNavButton } from '../App.jsx';
 import DataTab from './DataTab.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
+import { useErrorCount } from '../hooks/useErrorCount.js';
 import HeaderTitle from '../components/HeaderTitle.jsx';
 
 const TABS = [
@@ -109,6 +110,7 @@ function RainfallOverview() {
 // ── Nav ───────────────────────────────────────────────────────────────────────
 
 function LeadNav({ activeTab, setActiveTab }) {
+  const errorCount = useErrorCount(activeTab);
   const { initials, id } = useAuth();
   const hasDraft = useHasDraft(id);
   return (
@@ -131,6 +133,16 @@ function LeadNav({ activeTab, setActiveTab }) {
         >
           <span className="tab-icon">{tab.icon}</span>
           <span>{tab.label}</span>
+          {tab.id === 'errors' && errorCount > 0 && (
+            <span title="Files that failed to read" style={{
+              position: 'absolute', top: 4, right: 4,
+              background: '#C62828', color: 'white',
+              fontSize: 9, fontWeight: 500, lineHeight: 1,
+              padding: '2px 4px', borderRadius: 8,
+              minWidth: 14, textAlign: 'center' }}>
+              {errorCount}
+            </span>
+          )}
           {tab.id === 'field' && hasDraft && (
             <span title="Visit in progress" style={{
               position: 'absolute', top: 4, right: 4,

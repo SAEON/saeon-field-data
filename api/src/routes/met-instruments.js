@@ -397,10 +397,38 @@ router.patch('/phenomena/:id', requireRole('data_manager'), async (req, res, nex
   } catch (err) { next(err); }
 });
 
+// Pending column names: each person sees (and resolves) those raised by files they uploaded;
+// data managers with the admin flag see and resolve them all.
+const isAdminDM = user => !!user?.isAdmin && user.roles?.[0] === 'data_manager';
+async function canActOnMapping(user, mappingId) {
+  return isAdminDM(user) || db.isMappingFromUser(mappingId, user.id);
+}
+const NOT_YOUR_MAPPING = 'Only the person whose upload raised this column name or a data manager with admin rights can resolve it.';
+
 router.get('/column-mappings/pending', async (req, res, next) => {
   try {
-    const rows = await db.getPendingColumnMappings();
+    const rows = await db.getPendingColumnMappings({ userId: isAdminDM(req.user) ? null : req.user.id });
     res.json(rows);
+  } catch (err) { next(err); }
+});
+
+// Ignored column names (same scope as pending), so a name ignored by mistake can be restored or mapped
+router.get('/column-mappings/ignored', async (req, res, next) => {
+  try {
+    const rows = await db.getColumnMappingsByStatus('ignored', { userId: isAdminDM(req.user) ? null : req.user.id });
+    res.json(rows);
+  } catch (err) { next(err); }
+});
+
+// Undo an ignore: the name goes back to the pending list
+router.post('/column-mappings/:id/restore', async (req, res, next) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!(await canActOnMapping(req.user, id))) return res.status(403).json({ error: NOT_YOUR_MAPPING });
+    const row = await db.restoreColumnMapping(id);
+    if (!row) return res.status(404).json({ error: 'Ignored column name not found' });
+    db.recordAudit({ actorId: req.user?.id, action: 'mapping.restore', targetType: 'column_mapping', targetId: id, requestId: req.id, detail: { raw_name: row.raw_name } });
+    res.json(row);
   } catch (err) { next(err); }
 });
 
@@ -409,15 +437,19 @@ router.post('/column-mappings/:id/resolve', async (req, res, next) => {
     const id          = parseInt(req.params.id, 10);
     const { phenomenon_id } = req.body;
     if (!phenomenon_id) return res.status(400).json({ error: 'phenomenon_id required' });
+    if (!(await canActOnMapping(req.user, id))) return res.status(403).json({ error: NOT_YOUR_MAPPING });
     const row = await db.resolveColumnMapping(id, { phenomenonId: phenomenon_id, resolvedBy: req.user?.id });
     if (!row) return res.status(404).json({ error: 'Mapping not found' });
 
     // Reparse all files in the data_family that still have unmapped columns — not just source_file_id.
     // This clears has_unmapped_columns on every file that benefits from the new mapping.
+    // Also the files linked to this name: a name that was ignored no longer flags its files.
     let filesQueued = 0;
     if (row.data_family) {
       const flagged  = await db.getFlaggedFilesForDataFamily(row.data_family);
-      const reachable = flagged.filter(f => f.storage_path && fs.existsSync(f.storage_path));
+      const linked   = await db.getFilesForMapping(id);
+      const byId     = new Map([...flagged, ...linked].map(f => [f.id, f]));
+      const reachable = [...byId.values()].filter(f => f.storage_path && fs.existsSync(f.storage_path));
       for (const f of reachable) await db.resetFileToPending(f.id);
       filesQueued = reachable.length;
       for (const f of reachable) setImmediate(() => parseInBackground(f, f.visit_id));
@@ -438,8 +470,10 @@ router.post('/column-mappings/:id/resolve', async (req, res, next) => {
 router.post('/column-mappings/:id/ignore', async (req, res, next) => {
   try {
     const id  = parseInt(req.params.id, 10);
+    if (!(await canActOnMapping(req.user, id))) return res.status(403).json({ error: NOT_YOUR_MAPPING });
     const row = await db.ignoreColumnMapping(id, req.user?.id);
     if (!row) return res.status(404).json({ error: 'Mapping not found' });
+    await db.clearUnmappedFlagsAfterIgnore(id);
     db.recordAudit({ actorId: req.user?.id, action: 'mapping.ignore', targetType: 'column_mapping', targetId: id, requestId: req.id, detail: { raw_name: row.raw_name } });
     res.json(row);
   } catch (err) { next(err); }

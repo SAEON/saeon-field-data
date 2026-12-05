@@ -5,13 +5,18 @@ import { useHasDraft } from '../hooks/useDraftVisit.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import SyncQueue from './SyncQueue.jsx';
 import ProfileButton from '../auth/ProfileSheet.jsx';
-import { getFilesWithErrors, deleteFile, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping } from '../services/api.js';
+import ReplaceFileButton from '../components/ReplaceFileButton.jsx';
+import { groupErrors } from '../utils/errorItems.js';
+import { waitForFile } from '../utils/waitForFile.js';
+import { CALCULATION, calculationName } from '../utils/calculation.js';
+import { getFilesWithErrors, deleteFile, reparseFile, recalculateStation, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getIgnoredColumnMappings, restoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping } from '../services/api.js';
 import DataTab from './DataTab.jsx';
 import StationRegistry   from './StationRegistry.jsx';
 import HistoryTab        from './HistoryTab.jsx';
 import AnalyticsTab      from './AnalyticsTab.jsx';
 import { FieldApp, HomeNavButton } from '../App.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
+import { useErrorCount } from '../hooks/useErrorCount.js';
 import HeaderTitle from '../components/HeaderTitle.jsx';
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
@@ -89,25 +94,59 @@ function ConfirmDeleteSheet({ file, onClose, onDeleted }) {
   );
 }
 
-export function ErrorsTab({ canDelete = true }) {
+// Errors on a file are resolved only by the person who uploaded it or a data manager with the admin flag (same rule as the API).
+export function ErrorsTab() {
   const { family } = useStream();
+  const me = useAuth();
+  const isAdminDM  = !!me?.isAdmin && me?.role === 'data_manager';
+  const canResolve = f => isAdminDM || (me?.id != null && f.technician_id === me.id);
+  const canRerun   = s => isAdminDM || (me?.id != null && s.technician_ids.has(me.id));
   const [allFiles,    setFiles]       = useState([]);
   const files = family ? allFiles.filter(f => !f.data_family || f.data_family === family) : allFiles;
+  const items = groupErrors(files);
+  const [rerun,        setRerun]        = useState({});   // stationId -> 'running' | error message
   const [loading,     setLoading]     = useState(true);
   const [error,       setError]       = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [reparse,      setReparse]      = useState({});   // fileId -> 'running' | 'failed' | error message
+  const [replaced,     setReplaced]     = useState(null); // { name, outcome: 'reading' | 'ok' | 'failed' | 'timeout' } of the last replacement
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       setFiles(await getFilesWithErrors());
     } catch (err) {
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, []);
+
+  // Read the stored file again with the current parser. A file that now reads correctly drops off the list.
+  async function handleReparse(file) {
+    setReparse(prev => ({ ...prev, [file.id]: 'running' }));
+    try {
+      await reparseFile(file.id);
+      await new Promise(r => setTimeout(r, 4000));   // parsing runs in the background on the server
+      await load(true);
+      setReparse(prev => ({ ...prev, [file.id]: 'failed' }));
+    } catch (err) {
+      setReparse(prev => ({ ...prev, [file.id]: err.message || 'Reparse failed' }));
+    }
+  }
+
+  // Rerun the station's calculation (after fixing the cause). On success the station drops off the list.
+  async function handleRerun(item) {
+    setRerun(prev => ({ ...prev, [item.station_id]: 'running' }));
+    try {
+      await recalculateStation(item.station_id);
+      setRerun(prev => { const n = { ...prev }; delete n[item.station_id]; return n; });
+    } catch (err) {
+      setRerun(prev => ({ ...prev, [item.station_id]: err.message || 'Rerun failed' }));
+    }
+    await load(true);
+  }
 
   useEffect(() => { load(); }, [load]);
   useOnReconnect(load);
@@ -116,11 +155,21 @@ export function ErrorsTab({ canDelete = true }) {
     setFiles(prev => prev.filter(f => f.id !== fileId));
   }
 
+  // The new file is read in the background: drop the old one now, wait for the server's result, then reload
+  // so a new file that also fails shows up in the list straight away.
+  async function handleReplaced(oldFile, created) {
+    setFiles(prev => prev.filter(f => f.id !== oldFile.id));
+    setReplaced({ id: created.id, name: created.original_name, outcome: 'reading' });
+    const { outcome } = await waitForFile({ visitId: created.visit_id, fileId: created.id, family: oldFile.data_family });
+    setReplaced(prev => prev?.id === created.id ? { ...prev, outcome: outcome === 'gone' ? 'ok' : outcome } : prev);
+    await load(true);
+  }
+
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
       <AppBar
         title="Errors"
-        subtitle={files.length ? `${files.length} file${files.length !== 1 ? 's' : ''} with errors` : undefined}
+        subtitle={items.length ? `${items.length} error${items.length !== 1 ? 's' : ''} to resolve` : undefined}
       />
 
       <main className="flex-1 overflow-y-auto w-full max-w-[var(--max-width)] mx-auto">
@@ -130,42 +179,51 @@ export function ErrorsTab({ canDelete = true }) {
         {!loading && error && (
           <div className="mx-4 mt-4 p-4 bg-warning-light rounded-xl text-[13px] text-warning">{error}</div>
         )}
-        {!loading && !error && files.length === 0 && (
+        {!loading && replaced && (
+          <div className="mx-4 mt-4 text-[12px] text-text-dark" role="status">
+            File replaced: {replaced.name}
+            {replaced.outcome === 'reading' && <span className="text-text-light"> · Reading the file…</span>}
+            {replaced.outcome === 'failed'  && <span> · It also has errors, shown below.</span>}
+            {replaced.outcome === 'timeout' && <span className="text-text-light"> · Still being read. Check back shortly.</span>}
+          </div>
+        )}
+        {!loading && !error && items.length === 0 && (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-center px-8">
             <div className="text-[13px] font-medium text-text-dark">No errors</div>
             <div className="text-[12px] text-text-light">All uploaded files have been parsed and processed successfully.</div>
           </div>
         )}
-        {!loading && !error && files.length > 0 && (
+        {!loading && !error && items.length > 0 && (
           <div className="flex flex-col gap-2 p-4">
-            {files.map(file => {
-              const isRainfall = file.error_type === 'rainfall';
-              const errorMsg   = isRainfall ? (file.rainfall_error ?? 'Unknown error') : (file.parse_error ?? 'Unknown error');
-              return (
-              <div key={file.id} className="bg-white rounded-2xl px-4 py-3"
+            {items.map(item => {
+              if (item.kind === 'station') {
+                const state = rerun[item.station_id];
+                const errorMsg = item.error ?? 'Unknown error';
+                return (
+              <div key={item.key} className="bg-white rounded-2xl px-4 py-3"
                 style={{ border: '1px solid #FFCDD2', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
                 <div className="flex items-start justify-between gap-2 mb-1">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 mb-0.5">
-                      <div className="text-[13px] font-bold text-text-dark truncate">{file.original_name}</div>
+                      <div className="text-[13px] font-bold text-text-dark truncate">{item.station_name}</div>
                       <span className="text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0"
-                        style={{ background: isRainfall ? '#E3F2FD' : '#FFEBEE', color: isRainfall ? '#1565C0' : '#C62828' }}>
-                        {isRainfall ? 'Rainfall' : 'Parse'}
-                      </span>
+                        style={{ background: '#E3F2FD', color: '#1565C0' }}>Calculation</span>
                     </div>
                     <div className="text-[11px] text-text-light">
-                      {file.station_name} · {file.technician_name}
+                      {calculationName(item.data_family)} failed · {item.files.length} file{item.files.length !== 1 ? 's' : ''} read correctly
                     </div>
-                    <div className="text-[11px] text-text-light">{formatDateTime(file.uploaded_at)}</div>
                   </div>
-                  {canDelete && (
+                  {canRerun(item) && (
                   <button
-                    onClick={() => setDeleteTarget(file)}
+                    onClick={() => handleRerun(item)}
+                    disabled={state === 'running'}
+                    title="Run the station's calculation again"
                     className="font-medium shrink-0"
                     style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
-                             background: '#FFEBEE', color: '#C62828', border: 'none' }}
+                             background: 'white', color: 'var(--color-text-dark)', border: '1px solid var(--color-border)',
+                             opacity: state === 'running' ? 0.6 : 1 }}
                   >
-                    Delete
+                    {state === 'running' ? 'Rerunning…' : '↺ Rerun calculation'}
                   </button>
                   )}
                 </div>
@@ -174,6 +232,77 @@ export function ErrorsTab({ canDelete = true }) {
                   {errorMsg.slice(0, 120)}
                   {errorMsg.length > 120 && '…'}
                 </div>
+                <div className="text-[11px] text-text-light mt-1.5 leading-relaxed">
+                  The files are fine; the calculation for this station failed. Fix the cause
+                  {CALCULATION[item.data_family] ? ` (${CALCULATION[item.data_family].hint})` : ''}, then rerun.
+                </div>
+                {state && state !== 'running' && (
+                  <div className="text-[11px] text-text-dark mt-1">Rerun: still failing. {state !== errorMsg && state}</div>
+                )}
+              </div>
+                );
+              }
+              const file = item.file;
+              const errorMsg = file.parse_error ?? 'Unknown error';
+              return (
+              <div key={item.key} className="bg-white rounded-2xl px-4 py-3"
+                style={{ border: '1px solid #FFCDD2', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                <div className="flex items-start justify-between gap-2 mb-1">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 mb-0.5">
+                      <div className="text-[13px] font-bold text-text-dark truncate">{file.original_name}</div>
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0"
+                        style={{ background: '#FFEBEE', color: '#C62828' }}>
+                        Parse
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-text-light">
+                      {file.station_name} · {file.technician_name}
+                    </div>
+                    <div className="text-[11px] text-text-light">{formatDateTime(file.uploaded_at)}</div>
+                  </div>
+                  {canResolve(file) && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                  <ReplaceFileButton
+                    file={file}
+                    family={file.data_family}
+                    onReplaced={created => handleReplaced(file, created)}
+                    className="font-medium shrink-0"
+                    style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
+                             background: 'white', color: 'var(--color-text-dark)', border: '1px solid var(--color-border)' }}
+                  />
+                  <button
+                    onClick={() => handleReparse(file)}
+                    disabled={reparse[file.id] === 'running'}
+                    title="Read the stored file again with the current parser"
+                    className="font-medium shrink-0"
+                    style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
+                             background: 'white', color: 'var(--color-text-dark)', border: '1px solid var(--color-border)',
+                             opacity: reparse[file.id] === 'running' ? 0.6 : 1 }}
+                  >
+                    {reparse[file.id] === 'running' ? 'Reparsing…' : '↺ Reparse'}
+                  </button>
+                  <button
+                    onClick={() => setDeleteTarget(file)}
+                    className="font-medium shrink-0"
+                    style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
+                             background: '#FFEBEE', color: '#C62828', border: 'none' }}
+                  >
+                    Delete
+                  </button>
+                  </div>
+                  )}
+                </div>
+                <div className="text-[11px] font-mono text-warning leading-relaxed mt-1 p-2 rounded-lg"
+                  style={{ background: '#FFF8E1' }}>
+                  {errorMsg.slice(0, 120)}
+                  {errorMsg.length > 120 && '…'}
+                </div>
+                {reparse[file.id] && reparse[file.id] !== 'running' && (
+                  <div className="text-[11px] text-text-light mt-1.5">
+                    {reparse[file.id] === 'failed' ? 'Reparsed: still failing with the message above.' : reparse[file.id]}
+                  </div>
+                )}
               </div>
               );
             })}
@@ -196,6 +325,12 @@ export function ErrorsTab({ canDelete = true }) {
 
 const NODES = ['arid', 'efteon', 'fynbos', 'gfw', 'ndlovu'];
 const NODE_LABELS = { arid: 'Arid', efteon: 'EFTEON', fynbos: 'Fynbos', gfw: 'GFW', ndlovu: 'Ndlovu' };
+// "temp_air_avg — Temperature, air (°C, avg)": unit and measure help pick the right phenomenon
+function phenLabel(p) {
+  const um = [p.unit, p.measure].filter(Boolean).join(', ');
+  return `${p.name}${p.phen_type ? ` — ${p.phen_type}` : ''}${um ? ` (${um})` : ''}`;
+}
+
 const PANEL_TABS = [
   { id: 'pending',   label: 'Pending'        },
   { id: 'phenomena', label: 'Phenomena'      },
@@ -515,6 +650,9 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                                       >
                                         <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-navy)' }}>{p.name}</span>
                                         <span style={{ fontSize: 10, color: 'var(--color-text-light)' }}>{p.display_name}</span>
+                                        {(p.unit || p.measure) && (
+                                          <span style={{ fontSize: 10, color: 'var(--color-text-light)' }}>({[p.unit, p.measure].filter(Boolean).join(', ')})</span>
+                                        )}
                                       </div>
                                     ))}
                                   </div>
@@ -1055,6 +1193,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
   const [panelTab,   setPanelTab]   = useState('phenomena');
   const [pending,    setPending]    = useState([]);
   const [active,     setActive]     = useState([]);
+  const [ignored,    setIgnored]    = useState([]);
   const [phenomena,  setPhenomena]  = useState([]);
   const [loading,    setLoading]    = useState(true);
   const [selected,   setSelected]   = useState({});
@@ -1065,10 +1204,11 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
 
   function reload() {
     setLoading(true);
-    Promise.all([getPendingColumnMappings(), getActiveMappings(), getAllPhenomena()])
-      .then(([pend, act, phens]) => {
+    Promise.all([getPendingColumnMappings(), getActiveMappings(), getAllPhenomena(), getIgnoredColumnMappings().catch(() => [])])
+      .then(([pend, act, phens, ign]) => {
         setPending(pend);
         setActive(act);
+        setIgnored(ign);
         setPhenomena(phens);
         onCountChange?.(pend.length);
       })
@@ -1110,9 +1250,41 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
       setSaving(s => ({ ...s, [id]: false }));
       setResolved(r => ({ ...r, [id]: 'ignored' }));
       setTimeout(() => removePending(id), 700);
+      getIgnoredColumnMappings().then(setIgnored).catch(() => {});
     } catch {
       setSaving(s => ({ ...s, [id]: false }));
       setResolveErr(e => ({ ...e, [id]: 'Failed — please try again.' }));
+    }
+  }
+
+  // Undo an ignore: the name returns to Pending.
+  async function handleRestore(id) {
+    setSaving(s => ({ ...s, [`ign_${id}`]: true }));
+    setResolveErr(e => ({ ...e, [`ign_${id}`]: null }));
+    try {
+      await restoreColumnMapping(id);
+      setResolved(r => { const n = { ...r }; delete n[id]; return n; });
+      reload();
+    } catch (err) {
+      setResolveErr(e => ({ ...e, [`ign_${id}`]: err.message || 'Failed — please try again.' }));
+    } finally {
+      setSaving(s => ({ ...s, [`ign_${id}`]: false }));
+    }
+  }
+
+  // Map an ignored name straight away; the server re-reads the files that contain it.
+  async function handleMapIgnored(id) {
+    const phenId = selected[id];
+    if (!phenId) return;
+    setSaving(s => ({ ...s, [`ign_${id}`]: true }));
+    setResolveErr(e => ({ ...e, [`ign_${id}`]: null }));
+    try {
+      await resolveColumnMapping(id, parseInt(phenId, 10));
+      reload();
+    } catch (err) {
+      setResolveErr(e => ({ ...e, [`ign_${id}`]: err.message || 'Failed to save — please try again.' }));
+    } finally {
+      setSaving(s => ({ ...s, [`ign_${id}`]: false }));
     }
   }
 
@@ -1194,7 +1366,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
             )}
             {pending.length === 0 && (
               <div style={{ textAlign: 'center', paddingTop: 40, fontSize: 13, color: 'var(--color-text-light)' }}>
-                All column names are recognised
+                {user?.isAdmin ? 'All column names are recognised' : 'No unrecognised column names from your uploads'}
               </div>
             )}
             {pending.map(row => {
@@ -1262,7 +1434,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
                     >
                       <option value="">Select phenomenon…</option>
                       {phenomena.map(p => (
-                        <option key={p.id} value={p.id}>{p.name}{p.phen_type ? ` — ${p.phen_type}` : ''}</option>
+                        <option key={p.id} value={p.id}>{phenLabel(p)}</option>
                       ))}
                     </select>
                     <button
@@ -1278,6 +1450,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
                     <button
                       disabled={isSaving}
                       onClick={() => handleIgnore(row.id)}
+                      title="Stop asking about this column name. You can restore it from the Ignored tab."
                       style={{
                         padding: '4px 10px', borderRadius: 8, fontSize: 12,
                         background: 'transparent', color: 'var(--color-text-light)',
@@ -1289,6 +1462,76 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
                 </div>
               );
             })}
+            {/* ── Ignored: undo an ignore, or map the name after all ─────────── */}
+            {ignored.length > 0 && (
+              <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--color-border)' }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-dark)', marginBottom: 2 }}>
+                  Ignored
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--color-text-light)', marginBottom: 10, lineHeight: 1.5 }}>
+                  Restore to move back to the list above, or map now.
+                </div>
+                {ignored.map(row => {
+                  const key      = `ign_${row.id}`;
+                  const isSaving = saving[key];
+                  const err      = resolveErr[key];
+                  return (
+                    <div key={row.id} style={cardStyle}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
+                        <span style={{ fontFamily: 'monospace', fontSize: 13, fontWeight: 700, color: 'var(--color-navy)' }}>
+                          {row.raw_name}
+                        </span>
+                        {row.data_family && (
+                          <span style={{ fontSize: 10, fontWeight: 500, padding: '2px 7px', borderRadius: 8,
+                            background: 'var(--color-surface-dark)', color: 'var(--color-text-med)' }}>{row.data_family}</span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--color-text-light)', marginBottom: 8 }}>
+                        {row.station_name && <span>{row.station_name}</span>}
+                        {row.source_file_name && <span style={{ marginLeft: 8, opacity: 0.7 }}>· {row.source_file_name}</span>}
+                        {(row.resolved_by_name || row.resolved_at) && (
+                          <div style={{ marginTop: 2 }}>
+                            Ignored{row.resolved_by_name ? ` by ${row.resolved_by_name}` : ''}
+                            {row.resolved_at ? ` on ${new Date(row.resolved_at).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <select
+                          value={selected[row.id] || ''}
+                          onChange={e => setSelected(s => ({ ...s, [row.id]: e.target.value }))}
+                          style={{
+                            flex: 1, fontSize: 12, padding: '4px 8px', borderRadius: 8,
+                            border: '1.5px solid var(--color-border)', background: 'var(--color-surface)',
+                            color: 'var(--color-text-dark)',
+                          }}
+                        >
+                          <option value="">Select phenomenon…</option>
+                          {phenomena.map(p => (
+                            <option key={p.id} value={p.id}>{phenLabel(p)}</option>
+                          ))}
+                        </select>
+                        <button
+                          disabled={!selected[row.id] || isSaving}
+                          onClick={() => handleMapIgnored(row.id)}
+                          style={{ padding: '4px 12px', borderRadius: 8, fontSize: 12, fontWeight: 500, minWidth: 60, border: 'none',
+                            background: selected[row.id] && !isSaving ? 'var(--color-navy)' : 'var(--color-border)',
+                            color: selected[row.id] && !isSaving ? 'white' : 'var(--color-text-light)',
+                            cursor: selected[row.id] && !isSaving ? 'pointer' : 'default' }}
+                        >{isSaving ? 'Saving…' : 'Map'}</button>
+                        <button
+                          disabled={isSaving}
+                          onClick={() => handleRestore(row.id)}
+                          style={{ padding: '4px 10px', borderRadius: 8, fontSize: 12, background: 'transparent',
+                            color: 'var(--color-text-dark)', border: '1px solid var(--color-border)', cursor: 'pointer' }}
+                        >Restore</button>
+                      </div>
+                      {err && <div style={{ fontSize: 11, color: '#C0392B', marginTop: 6 }}>{err}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 
@@ -1330,8 +1573,8 @@ const TABS = [
   { id: 'columns',  label: 'Pheno',    icon: '⌗' },
   { id: 'data',     label: 'Data',     icon: '≀' },
   { id: 'queue',    label: 'Queue',    icon: '▤' },
-  { id: 'analytics', label: 'Analytics', icon: '▥', admin: true },
   { id: 'errors',   label: 'Errors',   icon: '⚠' },
+  { id: 'analytics', label: 'Analytics', icon: '▥', admin: true },
 ];
 
 export default function ManagerDashboard() {
@@ -1347,6 +1590,7 @@ export default function ManagerDashboard() {
   const outbox = useOutboxStatus();
   const hasDraft = useHasDraft(auth?.id);
   const [pendingColCount,  setPendingColCount]  = useState(null);
+  const errorCount = useErrorCount(activeTab);
 
   useEffect(() => {
     getPendingColumnMappings()
@@ -1412,6 +1656,16 @@ export default function ManagerDashboard() {
                 fontSize: 9, fontWeight: 500, lineHeight: 1,
                 padding: '2px 4px', borderRadius: 8,
                 minWidth: 14, textAlign: 'center' }}>1</span>
+            )}
+            {tab.id === 'errors' && errorCount > 0 && (
+              <span title="Files that failed to read" style={{
+                position: 'absolute', top: 4, right: 4,
+                background: '#C62828', color: 'white',
+                fontSize: 9, fontWeight: 500, lineHeight: 1,
+                padding: '2px 4px', borderRadius: 8,
+                minWidth: 14, textAlign: 'center' }}>
+                {errorCount}
+              </span>
             )}
             {tab.id === 'columns' && pendingColCount > 0 && (
               <span style={{

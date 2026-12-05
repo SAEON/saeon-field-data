@@ -1,5 +1,8 @@
 // HistoryTab — visit history with scope toggle (all/mine), status filters, overdue view,
 // and oversight actions (notes edit, reparse, assign) for lead/manager roles.
+import ReplaceFileButton from '../components/ReplaceFileButton.jsx';
+import { waitForFile } from '../utils/waitForFile.js';
+import { calculationName } from '../utils/calculation.js';
 import { assignableUsers, matchesPerson } from '../utils/assignable.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
@@ -460,6 +463,14 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
     }
   }
 
+  // After a replace: show the new file straight away, then keep its status current until the server has finished with it.
+  const closed = useRef(false);
+  useEffect(() => () => { closed.current = true; }, []);
+  function followReplacement(created) {
+    getVisit(visitId).then(setVisit).catch(() => {});
+    waitForFile({ visitId, fileId: created.id, family: visit?.data_family, onUpdate: setVisit, isCancelled: () => closed.current });
+  }
+
   async function handleReparse(fileId) {
     setReparsing(prev => new Set([...prev, fileId]));
     try {
@@ -487,6 +498,12 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
   if (!visit) return null;
 
   const canAddFile     = daysSince(visit.visited_at) <= ADD_FILE_WINDOW_DAYS;
+  // Files with errors (the Errors tab list) can be fixed at any time, but only by the uploader or a data manager with the admin flag.
+  // Only files that could not be read are replaced; rainfall errors are retried with Reparse.
+  const fileHasError   = f => f.parse_status === 'error' || f.rainfall_status === 'error';
+  const canResolve     = (!!me?.isAdmin && me?.role === 'data_manager') || (me?.id != null && visit.technician_id === me.id);
+  const canReplace     = f => f.parse_status === 'error' && canResolve;
+  const fixableFiles   = (visit.files || []).filter(canReplace);
   const siteReading    = (visit.readings || []).find(r => r.reading_type === 'overall_site_condition');
   const requiredTypes  = REQUIRED_PER_FAMILY[visit.data_family] || [];
   const plainReadings  = (visit.readings || []).filter(r => !parseMaintType(r.reading_type));
@@ -706,7 +723,9 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
           <DetailSection
             title="Logger files"
             action={canAddFile && <button onClick={() => setShowAdd(true)} className="detail-link-btn">+ Add file</button>}
-            hint={!canAddFile ? 'Files can be added for 7 days after the visit.' : null}
+            hint={!canAddFile
+              ? `Files can be added for 7 days after the visit.${fixableFiles.length ? ' Files with errors can still be replaced.' : ''}`
+              : null}
           >
             {files.length === 0 ? (
               <div className="detail-panel px-3.5 py-3 text-[12px] text-text-light">No logger file was uploaded for this visit.</div>
@@ -729,24 +748,36 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
                         {f.parse_error && <div className="text-[11px] text-text-dark mt-0.5">⚠ {f.parse_error}</div>}
                         {f.rainfall_status && f.rainfall_status !== 'done' && (
                           <div className="text-[11px] text-text-light mt-0.5">
-                            Rainfall processing: {f.rainfall_status}{f.rainfall_error && ` — ${f.rainfall_error}`}
+                            {calculationName(visit.data_family)}: {f.rainfall_status}{f.rainfall_error && ` — ${f.rainfall_error}`}
                           </div>
                         )}
-                        {f.has_unmapped_columns && onGoToColumns && (
+                        {/* Only the uploader or an admin data manager sees this file's names in Pheno, so only they get the link */}
+                        {f.has_unmapped_columns && onGoToColumns && canResolve && (
                           <button onClick={() => { onGoToColumns(); onClose(); }} className="detail-link-btn p-0 mt-0.5 text-[11px]">
                             Unrecognised column names: match them in Pheno →
                           </button>
+                        )}
+                        {f.has_unmapped_columns && onGoToColumns && !canResolve && (
+                          <div className="text-[11px] text-text-light mt-0.5">Unrecognised column names</div>
                         )}
                       </div>
                       <div className="flex flex-col items-end gap-1 shrink-0">
                         <span className="text-[11px] font-medium text-text-light">
                           {isParsed ? 'Parsed' : isError ? '⚠ Failed' : 'Processing'}
                         </span>
-                        {isOversight && (
+                        {(fileHasError(f) ? canResolve : isOversight) && (
                           <button disabled={isRep} onClick={() => handleReparse(f.id)} className="detail-link-btn p-0 text-[11px]"
                             style={{ opacity: isRep ? 0.5 : 1 }}>
                             {isRep ? 'Reparsing…' : '↺ Reparse'}
                           </button>
+                        )}
+                        {canReplace(f) && (
+                          <ReplaceFileButton
+                            file={f}
+                            family={visit.data_family}
+                            onReplaced={followReplacement}
+                            className="detail-link-btn p-0 text-[11px]"
+                          />
                         )}
                       </div>
                     </div>

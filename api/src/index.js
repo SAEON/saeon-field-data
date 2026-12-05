@@ -43,6 +43,7 @@ app.use('/api/files',     require('./routes/files'));     // GET /api/files/:id/
 app.use('/api/streams',   require('./routes/streams'));   // GET /api/streams/:id/measurements
 app.use('/api/stations', require('./routes/rainfall'));     // GET/POST /api/stations/:id/rainfall[/process]
 app.use('/api/stations', require('./routes/groundwater')); // GET/POST /api/stations/:id/groundwater[/process]
+app.use('/api/stations', require('./routes/calculation')); // POST /api/stations/:id/calculate (rainfall + groundwater)
 app.use('/api/stations', require('./routes/instruments')); // GET/POST /api/stations/:id/instruments
 app.use('/api/users',     require('./routes/users'));     // GET/POST/PATCH /api/users
 app.use('/api/dashboard', require('./routes/dashboard')); // GET /api/dashboard/*
