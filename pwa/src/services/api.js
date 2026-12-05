@@ -1,6 +1,6 @@
 import { cachedGet } from './refCache.js';
 import { isLocalVisit } from '../utils/visitId.js';
-import { ensureLink, noteSuccess, noteFailure, isLinkDown } from './link.js';
+import { ensureLink, noteSuccess, noteFailure, noteSlow, isLinkDown } from './link.js';
 
 const BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -14,12 +14,18 @@ function targetsUnregisteredVisit(path, options) {
 }
 
 async function request(path, options = {}) {
-  if (targetsUnregisteredVisit(path, options) || !(await ensureLink())) {
+  // bypassLink: try even in offline mode (only for the profile right after a first sign-in, see getMe)
+  if (targetsUnregisteredVisit(path, options) || (!options.bypassLink && !(await ensureLink()))) {
     // Offline, or a link too weak to use: fail at once so the caller's offline handling (queue it, use the saved copy) runs
     throw Object.assign(new Error('Offline'), { offline: true, network: true });
   }
   const method = (options.method || 'GET').toUpperCase();
-  const timeoutMs = options.timeoutMs ?? (method === 'POST' ? 30000 : 12000);
+  // Reads give up after 8 s (screens with a saved copy already show it after a few seconds).
+  // Sends allow longer; most go through the background queue, so nobody watches them.
+  const timeoutMs = options.timeoutMs ?? (method === 'POST' ? 30000 : 8000);
+  // Requests that are slow by nature (file uploads, recalculations, reports) do not count as a poor link
+  const slowOk    = options.slowOk ?? (options.timeoutMs != null && options.timeoutMs > 30000);
+  const started   = Date.now();
   const controller = new AbortController();
   let callerAborted = false;
 
@@ -44,6 +50,7 @@ async function request(path, options = {}) {
 
     const res = await fetch(`${BASE}${path}`, { ...options, headers, credentials: 'include', signal: controller.signal });
     noteSuccess();
+    if (!slowOk && Date.now() - started > 5000) noteSlow();   // it worked, but slowly: check whether the link is poor
     if (res.status === 401) {
       _onUnauthorized?.();
       const authErr = new Error('Session expired');
@@ -65,7 +72,7 @@ async function request(path, options = {}) {
     if (callerAborted) throw err;
 
     if (err?.name === 'AbortError' || err instanceof TypeError) {
-      noteFailure();   // no usable answer: stay offline until the link has recovered
+      noteFailure(err?.name === 'AbortError' ? 'timeout' : 'no_answer');   // no usable answer: stay offline until the link has recovered
       const wrapped = new Error(!navigator.onLine ? 'Offline' : 'Request timed out');
       wrapped.offline = !navigator.onLine;
       wrapped.timeout = navigator.onLine;
@@ -108,11 +115,14 @@ export function getStationCoverage(id) {
 
 // ── Visits ─────────────────────────────────────────────────────────────────
 
-export function createVisit({ station_id, technician_id, visited_at, notes, status, client_ref }) {
+// timeoutMs: when a person is waiting to start a visit, give up quickly and start it on the device instead
+// (client_ref makes a later retry return the same visit, so a slow answer can never create a second one)
+export function createVisit({ station_id, technician_id, visited_at, notes, status, client_ref }, { timeoutMs } = {}) {
   return request('/api/visits', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ station_id, technician_id, visited_at, notes, status, client_ref }),
+    timeoutMs,
   });
 }
 
@@ -277,8 +287,10 @@ export function getFilesWithErrors() {
 
 // ── Users ──────────────────────────────────────────────────────────────────
 
-export function getMe() {
-  return request('/api/users/me');
+// tryAnyway: there is no saved profile on this device (first sign-in), so the role must come from the server.
+// The sign-in itself just reached the server, so try even if the app has switched to offline mode.
+export function getMe({ tryAnyway = false } = {}) {
+  return request('/api/users/me', { bypassLink: tryAnyway });
 }
 
 export function getUsers() {
@@ -587,9 +599,9 @@ export function reassignColumnMapping(id, phenomenonId) {
 // ── Analytics (data manager) ───────────────────────────────────────────────
 
 export function getAnalytics(section, days = 30) {
-  return request(`/api/analytics/${section}?days=${days}`);
+  return request(`/api/analytics/${section}?days=${days}`, { slowOk: true });   // reports can take a while on the server
 }
 
 export function getAnalyticsAudit(limit = 100) {
-  return request(`/api/analytics/audit?limit=${limit}`);
+  return request(`/api/analytics/audit?limit=${limit}`, { slowOk: true });
 }

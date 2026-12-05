@@ -75,8 +75,11 @@ export function AuthProvider({ children }) {
     setOfflineSession(false);
     resumeAfterAuth();
     const traits = res.session.identity.traits;
-    const me = await getMe().catch(() => null);
-    const cached = me ? null : await loadCachedProfile();
+    // With a saved profile, a poor connection just uses it. Without one (first sign-in on this device) the
+    // role has to come from the server, so try even if the app has switched to offline mode.
+    const saved  = await loadCachedProfile();
+    const me     = await getMe({ tryAnyway: !saved }).catch(() => null);
+    const cached = me ? null : saved;
 
     const profile = {
       name:                    traits.name,

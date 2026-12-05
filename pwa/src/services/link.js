@@ -1,29 +1,63 @@
-// Connection health, decided for the user. On a weak link a request can hang for 30 seconds before it
-// fails, so a form that saves several readings would crawl. Instead, the first failure (or a failed quick
-// check) switches the app to offline mode for everything: changes go straight into the queue, reads use
-// the saved copies, nothing waits. A background check watches for the link to recover, and once it has
-// held up the app switches back and everything queued is sent. The user never has to do anything.
+// Connection health, decided for the user. On a weak link a request can hang for many seconds before it
+// fails, so a form that saves several readings would crawl. Instead, the app switches to offline mode for
+// everything as soon as the link looks poor: changes go straight into the queue, reads use the saved copies,
+// nothing waits. A background check watches for the link to recover, and once it has held up the app
+// switches back and everything queued is sent. The user never has to do anything.
+//
+// "Poor" means any of:
+//   - no answer, or a request that failed or timed out
+//   - the server's tiny health check taking longer than GOOD_MS (a slow but working link — roughly 2 bars)
+//   - a request that was slow (SLOW_MS) where a follow-up health check is also slow (so it is the network,
+//     not a heavy query on the server), or two slow requests within two minutes
+//   - the browser itself rating the connection 3G or worse, or data saver on (Chrome / Edge / Android;
+//     iPhones do not report this, the health check covers them)
 
 import { track } from './telemetry.js';
 
 const BASE = import.meta.env.VITE_API_URL ?? '';
 
-const VERIFIED_MS      = 30 * 1000;   // a recent success counts as proof the link works
-const PROBE_TIMEOUT_MS = 3 * 1000;    // longer than this and the link is too weak to be worth waiting for
-const GOOD_MS          = 2 * 1000;    // to switch back, the check must come back at least this quickly…
-const RECOVER_NEEDS    = 2;           // …twice in a row
+const VERIFIED_MS      = 30 * 1000;   // a recent quick success counts as proof the link works
+const PROBE_TIMEOUT_MS = 3 * 1000;    // give up on the health check after this
+const GOOD_MS          = 1500;        // a usable link answers the health check at least this quickly
+const SLOW_MS          = 5 * 1000;    // a request slower than this makes us check the link
+const RECOVER_NEEDS    = 2;           // to switch back, the check must be quick this many times in a row…
+const RECOVER_NEEDS_WEAK = 6;         // …or for a full minute while the browser still rates the connection weak
 const RECOVER_EVERY_MS = 10 * 1000;
+const SLOW_WINDOW_MS   = 2 * 60 * 1000;   // two slow requests this close together: the link is poor
+const WEAK_TYPES       = new Set(['slow-2g', '2g', '3g']);
 
-let down        = false;
-let downSince   = 0;
-let lastOk      = 0;
-let inflight    = null;
-let goodStreak  = 0;
+let down         = false;
+let downSince    = 0;
+let lastOk       = 0;
+let inflight     = null;
+let goodStreak   = 0;
 let recoverTimer = null;
+let lastSlow     = 0;
+const listeners  = new Set();
 
 const deviceOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+const connection    = () => (typeof navigator !== 'undefined' ? navigator.connection : null);
+
+// The browser's own rating of the connection, where it gives one (null = no rating available)
+export function connectionLooksWeak() {
+  const c = connection();
+  if (!c) return null;
+  if (c.saveData) return true;
+  if (c.effectiveType) return WEAK_TYPES.has(c.effectiveType);
+  return null;
+}
 
 export const isLinkDown = () => down || deviceOffline();
+
+// Screens subscribe to show "Working offline" while the app is in offline mode
+export function subscribeLink(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+function emit() {
+  const state = isLinkDown();
+  for (const fn of listeners) { try { fn(state); } catch { /* a listener's problem is its own */ } }
+}
 
 // One tiny request to the server. Returns how long it took in ms, or null if it failed or timed out.
 async function probeOnce() {
@@ -40,32 +74,52 @@ async function probeOnce() {
   }
 }
 
+const quick = ms => ms !== null && ms <= GOOD_MS;
+
 // Any answer from the server (even a rejection) proves the link works
 export function noteSuccess() { lastOk = Date.now(); }
 
-// No usable answer: go offline and start watching for recovery
-export function noteFailure() {
-  if (!down) { downSince = Date.now(); track('link_down'); }
+// No usable answer, or the link is too poor to use: go offline and start watching for recovery
+export function noteFailure(reason = 'no_answer') {
+  if (!down) { downSince = Date.now(); track('link_down', { reason }); }
   down = true;
   goodStreak = 0;
   if (!recoverTimer) recoverTimer = setInterval(checkRecovery, RECOVER_EVERY_MS);
+  emit();
+}
+
+// A request took a long time. Weak rating, or a second slow request soon after: the link is poor.
+// Otherwise check the link itself: if that is slow too, the network is the problem (not a heavy query).
+export function noteSlow() {
+  if (down) return;
+  const now = Date.now();
+  const repeated = now - lastSlow < SLOW_WINDOW_MS;
+  lastSlow = now;
+  if (connectionLooksWeak() || repeated) { noteFailure('slow'); return; }
+  if (inflight) return;
+  inflight = probeOnce().then(ms => {
+    inflight = null;
+    if (!quick(ms)) noteFailure('slow');
+  });
 }
 
 async function checkRecovery() {
   if (!down) return;
   if (deviceOffline()) { goodStreak = 0; return; }
   const ms = await probeOnce();
-  goodStreak = ms !== null && ms <= GOOD_MS ? goodStreak + 1 : 0;
-  if (goodStreak >= RECOVER_NEEDS) restore();
+  goodStreak = quick(ms) ? goodStreak + 1 : 0;
+  if (goodStreak >= (connectionLooksWeak() ? RECOVER_NEEDS_WEAK : RECOVER_NEEDS)) restore();
 }
 
 function restore() {
   track('link_restored', { down_s: Math.round((Date.now() - downSince) / 1000) });
   down = false;
   goodStreak = 0;
+  lastSlow = 0;
   lastOk = Date.now();
   clearInterval(recoverTimer);
   recoverTimer = null;
+  emit();
   window.dispatchEvent(new Event('fds-link-restored'));   // the sync engine, lists and session check pick it up
 }
 
@@ -76,7 +130,7 @@ export async function ensureLink() {
   if (!inflight) {
     inflight = probeOnce().then(ms => {
       inflight = null;
-      if (ms === null) { noteFailure(); return false; }
+      if (!quick(ms)) { noteFailure(ms === null ? 'no_answer' : 'slow'); return false; }
       lastOk = Date.now();
       return true;
     });
@@ -86,5 +140,13 @@ export async function ensureLink() {
 
 if (typeof window !== 'undefined') {
   // The device itself says the network is back: check straight away instead of waiting for the next tick
-  window.addEventListener('online', () => { if (down) checkRecovery(); });
+  window.addEventListener('online', () => { emit(); if (down) checkRecovery(); });
+  window.addEventListener('offline', emit);
+
+  // The browser rates the connection as poor (3G or worse, data saver): go offline at once. Only a change
+  // to "weak" does this; switching back is always decided by the quick health checks, so a stale rating
+  // can never keep the app offline on a good link.
+  const c = connection();
+  if (connectionLooksWeak()) noteFailure('weak_connection');
+  c?.addEventListener?.('change', () => { if (connectionLooksWeak()) noteFailure('weak_connection'); });
 }

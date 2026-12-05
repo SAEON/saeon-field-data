@@ -518,7 +518,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
     let visitId;
     let startedOffline = false;
     try {
-      const visit = await createVisit({ station_id: station.id, visited_at: startedAt, status: 'draft', client_ref: clientRef });
+      // Wait at most 5 s: on a slow link the visit starts on this device and is registered when the link improves
+      const visit = await createVisit({ station_id: station.id, visited_at: startedAt, status: 'draft', client_ref: clientRef }, { timeoutMs: 5000 });
       visitId = visit.id;
     } catch (err) {
       // No signal: start the visit on this device; it is registered with the server when coverage returns

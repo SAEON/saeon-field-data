@@ -288,7 +288,7 @@ export default function AnalyticsTab({ initialSection = 'summary' }) {
       setLoaded({ key: `${section}:${days}`, data: d });
     } catch (err) {
       setLoaded({ key: null, data: null });
-      setError(err.offline ? 'Analytics needs a connection.' : err.message);
+      setError(err.offline ? 'No network connection. Try again when you are back online.' : err.message);
     } finally {
       setLoading(false);
     }

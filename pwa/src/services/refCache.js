@@ -24,9 +24,9 @@ export async function clearRefCache() {
   } catch { /* storage unavailable */ }
 }
 
-// Fetch fresh data and remember it. If the network is down, slow (> patienceMs) or the server errors,
+// Fetch fresh data and remember it. If the network is down, slow (> patienceMs, 3 s) or the server errors,
 // answer from the cache instead; the late response still refreshes the cache for next time.
-export async function cachedGet(key, fetcher, { patienceMs = 4000 } = {}) {
+export async function cachedGet(key, fetcher, { patienceMs = 3000 } = {}) {
   const cached = await cacheGet(key);
   const fetching = fetcher().then(async data => { await cacheSet(key, data); return data; });
   if (cached === undefined) return fetching;
