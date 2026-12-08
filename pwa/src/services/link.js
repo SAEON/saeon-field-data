@@ -9,8 +9,9 @@
 //   - the server's tiny health check taking longer than GOOD_MS (a slow but working link — roughly 2 bars)
 //   - a request that was slow (SLOW_MS) where a follow-up health check is also slow (so it is the network,
 //     not a heavy query on the server), or two slow requests within two minutes
-//   - the browser itself rating the connection 3G or worse, or data saver on (Chrome / Edge / Android;
-//     iPhones do not report this, the health check covers them)
+//   - on a phone or tablet: the browser rating the connection 3G or worse, or data saver on (Chrome on
+//     Android; iPhones do not report this, the health check covers them). Laptops and desktops ignore the
+//     rating: on Wi-Fi or a dongle it often says "3g" on a link that works fine, so only the checks decide.
 
 import { track } from './telemetry.js';
 
@@ -38,8 +39,18 @@ const listeners  = new Set();
 const deviceOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 const connection    = () => (typeof navigator !== 'undefined' ? navigator.connection : null);
 
-// The browser's own rating of the connection, where it gives one (null = no rating available)
+// Phones and tablets (where the bars on the device match the browser's rating)
+function isMobileDevice() {
+  if (typeof navigator === 'undefined') return false;
+  if (navigator.userAgentData && typeof navigator.userAgentData.mobile === 'boolean') {
+    return navigator.userAgentData.mobile || /Android/i.test(navigator.userAgent ?? '');
+  }
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent ?? '');
+}
+
+// The browser's own rating of the connection, where it gives one (null = no rating, or a laptop/desktop)
 export function connectionLooksWeak() {
+  if (!isMobileDevice()) return null;
   const c = connection();
   if (!c) return null;
   if (c.saveData) return true;

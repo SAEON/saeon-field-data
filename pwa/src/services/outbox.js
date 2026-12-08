@@ -214,6 +214,8 @@ export async function remapVisit(localId, realId) {
     if (d?.visitId === localId) await drafts.store.put({ ...d, visitId: realId, pendingCreate: false }, key);
   }
   await drafts.done;
+  // Lists showing drafts (e.g. visits kept for later) pick up the new id
+  try { window.dispatchEvent(new Event('fds-draft-changed')); } catch { /* non-fatal */ }
 }
 
 // Drop a visit that never reached the server: its queued ops and any files stored for upload

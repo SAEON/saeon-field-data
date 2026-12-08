@@ -101,12 +101,13 @@ export async function isReachable() {
 
 // ── Stations ───────────────────────────────────────────────────────────────
 
-export function getStations() {
-  return request('/api/stations');
+// tryAnyway: no list saved on this device yet, so ask even in offline mode (see getMe)
+export function getStations({ tryAnyway = false } = {}) {
+  return request('/api/stations', { bypassLink: tryAnyway });
 }
 
 export function getStationById(id) {
-  return cachedGet(`station:${id}`, () => request(`/api/stations/${id}`));
+  return cachedGet(`station:${id}`, noCopy => request(`/api/stations/${id}`, { bypassLink: noCopy }));
 }
 
 export function getStationCoverage(id) {
@@ -383,7 +384,7 @@ export function deleteReading(visitId, readingType) {
 // ── Instruments ────────────────────────────────────────────────────────────
 
 export function getInstrumentHistory(stationId) {
-  return cachedGet(`station:${stationId}:instruments`, () => request(`/api/stations/${stationId}/instruments`));
+  return cachedGet(`station:${stationId}:instruments`, noCopy => request(`/api/stations/${stationId}/instruments`, { bypassLink: noCopy }));
 }
 
 export function createInstrumentRecord(stationId, { instrument_type, serial_no, asset_no, mm_per_tip, visit_id, notes }) {
@@ -405,28 +406,28 @@ export function getStationLoggerSnapshots() {
 // ── Met instruments ────────────────────────────────────────────────────────
 
 export function getMetInstrumentTypes() {
-  return cachedGet('met:instrument-types', () => request('/api/met/instrument-types'));
+  return cachedGet('met:instrument-types', noCopy => request('/api/met/instrument-types', { bypassLink: noCopy }));
 }
 
 export function getTransferStandards() {
-  return cachedGet('met:transfer-standards', () => request('/api/met/transfer-standards'));
+  return cachedGet('met:transfer-standards', noCopy => request('/api/met/transfer-standards', { bypassLink: noCopy }));
 }
 
 export function getStationSensors(stationId) {
-  return cachedGet(`station:${stationId}:sensors`, () => request(`/api/stations/${stationId}/sensors`));
+  return cachedGet(`station:${stationId}:sensors`, noCopy => request(`/api/stations/${stationId}/sensors`, { bypassLink: noCopy }));
 }
 
 // What earlier visits recorded here, to offer as a starting point for the next one (cached for offline use)
 export function getStationLastVisit(stationId) {
-  return cachedGet(`station:${stationId}:last-visit`, () => request(`/api/stations/${stationId}/last-visit`));
+  return cachedGet(`station:${stationId}:last-visit`, noCopy => request(`/api/stations/${stationId}/last-visit`, { bypassLink: noCopy }));
 }
 
 export function getStationPowerSpecs(stationId) {
-  return cachedGet(`station:${stationId}:power-specs`, () => request(`/api/stations/${stationId}/power-specs`));
+  return cachedGet(`station:${stationId}:power-specs`, noCopy => request(`/api/stations/${stationId}/power-specs`, { bypassLink: noCopy }));
 }
 
 export function getStationSensorHistory(stationId) {
-  return cachedGet(`station:${stationId}:sensor-history`, () => request(`/api/stations/${stationId}/sensors/history`));
+  return cachedGet(`station:${stationId}:sensor-history`, noCopy => request(`/api/stations/${stationId}/sensors/history`, { bypassLink: noCopy }));
 }
 
 export function getStationCalibrationHistory(stationId) {
@@ -462,7 +463,7 @@ export function createCalibrationCheck(visitId, data) {
 
 // Offset now set in the datalogger for each of the station's calibrated sensor parameters
 export function getStationOffsets(stationId) {
-  return cachedGet(`station:${stationId}:offsets`, () => request(`/api/stations/${stationId}/offsets`));
+  return cachedGet(`station:${stationId}:offsets`, noCopy => request(`/api/stations/${stationId}/offsets`, { bypassLink: noCopy }));
 }
 
 // Sensors that repeated checks or a technician's choice say are worth a second look (managers)

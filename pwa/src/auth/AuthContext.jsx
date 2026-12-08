@@ -34,8 +34,11 @@ export function AuthProvider({ children }) {
 
   // Only a definitive "no session" signs the user out. If the server can't be reached (no signal, weak
   // link, captive portal, 5xx) the cached profile keeps the app usable and the check is repeated later.
-  const applySession = useCallback(async ({ fromExpiry = false } = {}) => {
-    const res = await checkSession();
+  const applySession = useCallback(async ({ fromExpiry = false, justSignedIn = false } = {}) => {
+    // Nothing saved on this device (first sign-in) or a password was just entered: ask the server even on a
+    // poor link, otherwise the person would be sent back to the sign-in page with a valid session.
+    const savedProfile = await loadCachedProfile();
+    const res = await checkSession({ tryAnyway: justSignedIn || !savedProfile });
 
     if (res.status === 'none') {
       // Keep the user in the app when unsent work exists; only a clean device goes back to the login page
@@ -77,7 +80,7 @@ export function AuthProvider({ children }) {
     const traits = res.session.identity.traits;
     // With a saved profile, a poor connection just uses it. Without one (first sign-in on this device) the
     // role has to come from the server, so try even if the app has switched to offline mode.
-    const saved  = await loadCachedProfile();
+    const saved  = savedProfile;
     const me     = await getMe({ tryAnyway: !saved }).catch(() => null);
     const cached = me ? null : saved;
 
@@ -144,7 +147,7 @@ export function AuthProvider({ children }) {
     setSessionExpired(false);
     if (needsReauthRef.current) track('reauth_done');
     setNeedsReauth(false);
-    await applySession();
+    await applySession({ justSignedIn: true });
   }, [applySession]);
 
   const logout = useCallback(async () => {

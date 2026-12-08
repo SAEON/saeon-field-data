@@ -1196,6 +1196,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
   const [ignored,    setIgnored]    = useState([]);
   const [phenomena,  setPhenomena]  = useState([]);
   const [loading,    setLoading]    = useState(true);
+  const [loadError,  setLoadError]  = useState(false);   // lists could not be loaded: say so, never "All mapped"
   const [selected,   setSelected]   = useState({});
   const [saving,     setSaving]     = useState({});
   const [resolved,   setResolved]   = useState({});
@@ -1206,12 +1207,14 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
     setLoading(true);
     Promise.all([getPendingColumnMappings(), getActiveMappings(), getAllPhenomena(), getIgnoredColumnMappings().catch(() => [])])
       .then(([pend, act, phens, ign]) => {
+        setLoadError(false);
         setPending(pend);
         setActive(act);
         setIgnored(ign);
         setPhenomena(phens);
         onCountChange?.(pend.length);
       })
+      .catch(() => setLoadError(true))
       .finally(() => setLoading(false));
   }
 
@@ -1323,7 +1326,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
-      <AppBar streamScoped={false} title="Phenomenon Standard" subtitle={pending.length > 0 ? `${pending.length} pending` : 'All mapped'} />
+      <AppBar streamScoped={false} title="Phenomenon Standard" subtitle={loadError ? 'Not loaded' : pending.length > 0 ? `${pending.length} pending` : 'All mapped'} />
 
       {/* Panel tab strip */}
       <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)', flexShrink: 0 }}>
@@ -1349,9 +1352,16 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
 
       <div className="flex-1 overflow-y-auto" style={{ padding: '12px 16px' }}>
         {loading && <p style={{ fontSize: 13, color: 'var(--color-text-light)' }}>Loading…</p>}
+        {!loading && loadError && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, color: 'var(--color-text-med)' }}>
+            Couldn't load.
+            <button onClick={reload} style={{ fontSize: 12, height: 30, padding: '0 12px', borderRadius: 8, background: 'white',
+              border: '1px solid var(--color-border)', color: '#374151', cursor: 'pointer' }}>Try again</button>
+          </div>
+        )}
 
         {/* ── Pending tab ─────────────────────────────────────────────────── */}
-        {!loading && panelTab === 'pending' && (
+        {!loading && !loadError && panelTab === 'pending' && (
           <>
             {hasDraft && onGoToField && (Object.keys(resolved).length > 0 || pending.length === 0) && (
               <button
@@ -1536,7 +1546,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
         )}
 
         {/* ── Active Mappings tab ──────────────────────────────────────────── */}
-        {!loading && panelTab === 'active' && (
+        {!loading && !loadError && panelTab === 'active' && (
           <ActiveMappingsTable
             rows={active}
             onNodeChange={(row, node, val) => setNode(row, node, val)}
@@ -1550,7 +1560,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
         )}
 
         {/* ── Phenomena tab ────────────────────────────────────────────────── */}
-        {!loading && panelTab === 'phenomena' && (
+        {!loading && !loadError && panelTab === 'phenomena' && (
           <PhenomenaTable
             rows={phenomena}
             onAdd={row => setPhenomena(prev => [...prev, row])}

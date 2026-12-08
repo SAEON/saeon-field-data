@@ -20,9 +20,11 @@ export function useStations() {
 
     async function load() {
       // 1. Serve from IndexedDB immediately (instant / offline-first)
+      let haveSaved = false;
       try {
         const db     = await getDB();
         const cached = await db.getAll(STORE);
+        haveSaved = cached.length > 0;
         if (!cancelled && cached.length > 0) {
           setStations(cached);
           setLoading(false);
@@ -33,7 +35,7 @@ export function useStations() {
 
       // 2. Fetch fresh data from API
       try {
-        const fresh = await getStations();
+        const fresh = await getStations({ tryAnyway: !haveSaved });   // nothing saved yet: ask even on a poor link
         if (!cancelled) {
           setStations(fresh);
           setOffline(false);

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { loadDraft, saveDraft, clearDraft, removeLegacyDraft } from './hooks/useDraftVisit.js';
+import { loadDraft, saveDraft, clearDraft, removeLegacyDraft, keepDraftForLater, takeKeptDraft, useKeptDrafts } from './hooks/useDraftVisit.js';
 import { createVisit, submitVisit, abandonVisit, getVisit, isTransientError, prefetchVisitData } from './services/api.js';
-import { enqueueOp, getOps, onOpSynced, onOpEvent, flushOutbox, clearVisitOps, discardLocalVisit } from './services/outbox.js';
+import { enqueueOp, getOps, onOpSynced, onOpEvent, flushOutbox, clearVisitOps, discardLocalVisit, resolveVisitId } from './services/outbox.js';
 import { isLocalVisit, newLocalVisitId } from './utils/visitId.js';
 import { detailsFromVisit } from './utils/prefill.js';
 import { isRoutine, initialScope, detailsRequired, filesRequired } from './utils/visitPurpose.js';
@@ -145,16 +145,17 @@ function VisitSegmentedControl({ section, setSection, completionMap }) {
 }
 
 // ── Discard draft sheet ────────────────────────────────────────────────────
-function DiscardSheet({ stationName, onKeep, onDiscard }) {
+// "Keep draft" keeps the open visit on this device (resumable later, also offline). Tap outside to go back.
+function DiscardSheet({ stationName, onBack, onKeep, onDiscard }) {
   return (
-    <div className="back-sheet-overlay">
+    <div className="back-sheet-overlay" onClick={e => e.target === e.currentTarget && onBack()}>
       <div className="back-sheet">
         <div className="text-[15px] font-bold text-text-dark mb-1.5">
           Start a new visit?
         </div>
         <div className="text-[13px] text-text-light mb-5 leading-relaxed">
-          You have an unsubmitted visit for <strong>{stationName}</strong>. Starting a new visit
-          will discard it, including any readings and files already sent.
+          You have an unsubmitted visit for <strong>{stationName}</strong>. Keep it as a draft to
+          finish later, or discard it, including any readings and files already sent.
         </div>
         <div className="flex gap-2.5">
           <button
@@ -177,9 +178,9 @@ function DiscardSheet({ stationName, onKeep, onDiscard }) {
 }
 
 // ── Abandon draft sheet ────────────────────────────────────────────────────
-function AbandonSheet({ stationName, onKeep, onConfirm, abandoning }) {
+function AbandonSheet({ stationName, onBack, onKeep, onConfirm, abandoning }) {
   return (
-    <div className="back-sheet-overlay">
+    <div className="back-sheet-overlay" onClick={e => e.target === e.currentTarget && !abandoning && onBack()}>
       <div className="back-sheet">
         <div className="text-[15px] font-bold text-text-dark mb-1.5">
           Cancel this visit?
@@ -327,6 +328,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
 
   // Draft loading state
   const [draftLoading, setDraftLoading] = useState(true);
+  const keptDrafts = useKeptDrafts(auth?.id);             // other visits kept on this device for later
 
   // UI state
   const [showDiscard,  setShowDiscard]  = useState(false);
@@ -425,62 +427,65 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
         }
       }
 
-      if (draft) {
-        setDraftVisit({
-          visitId: draft.visitId, station: draft.station,
-          // a visit saved before the sensor choice existed keeps every sensor (null)
-          sensorScope: draft.sensorScope === undefined ? null : draft.sensorScope,
-        });
-        setPurposes(draft.purposes || []);
-        setFormState(draft.formState || null);
-        setReadingsDone(!!draft.progress?.readingsDone);
-        setDetailsAllDone(!!draft.progress?.detailsAllDone);
-        setLoggerUnavailable(!!draft.progress?.loggerUnavailable);
-        if (draft.progress?.visitSection) setVisitSection(draft.progress.visitSection);
-        setPendingSubmit(!!draft.pendingSubmit);
-        if (isLocalVisit(draft.visitId)) {
-          // Started offline: make sure the create is queued (the app may have closed right after starting) and try it now
-          const ref = draft.visitId.slice('local-'.length);
-          if (!(await getOps(draft.visitId)).some(op => op.type === 'visit_create')) {
-            await enqueueOp('visit_create', draft.visitId, { station_id: draft.station.id, station_name: draft.station.display_name, visited_at: new Date().toISOString(), client_ref: ref });
-          }
-          flushOutbox({ force: true });
-        } else if (navigator.onLine) {
-          prefetchVisitData(draft.station);
-        }
-        const restoredFiles = draft.files || [];
-        // Re-sync any already-uploaded files so hasUnmappedColumns + parseState are current
-        if (restoredFiles.some(f => f.dbId)) {
-          try {
-            const visit   = await getVisit(draft.visitId);
-            const dbFiles = visit.files || [];
-            const synced  = restoredFiles.map(f => {
-              if (!f.dbId) return f;
-              const db = dbFiles.find(d => d.id === f.dbId);
-              if (!db) return f;
-              return {
-                ...f,
-                parseState:         db.parse_status === 'parsed' ? 'parsed' : db.parse_status === 'error' ? 'error' : 'pending',
-                hasUnmappedColumns: db.has_unmapped_columns ?? false,
-                dateRange:          db.date_range_start ? `${db.date_range_start} — ${db.date_range_end}` : f.dateRange,
-                records:            db.record_count ?? f.records,
-                parseError:         db.parse_error  ?? null,
-                hasGap:             db.has_gap       ?? false,
-                gapDays:            db.gap_days      ?? null,
-              };
-            });
-            setVisitFiles(await reconcileFiles(draft.visitId, synced));
-          } catch {
-            setVisitFiles(await reconcileFiles(draft.visitId, restoredFiles));
-          }
-        } else {
-          setVisitFiles(await reconcileFiles(draft.visitId, restoredFiles));
-        }
-        setActiveTab('visit');
-      }
+      if (draft) await openDraft(draft);
       setDraftLoading(false);
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Open a visit saved on this device (the open visit at start-up, or one kept for later) ──
+  async function openDraft(draft) {
+    setDraftVisit({
+      visitId: draft.visitId, station: draft.station,
+      // a visit saved before the sensor choice existed keeps every sensor (null)
+      sensorScope: draft.sensorScope === undefined ? null : draft.sensorScope,
+    });
+    setPurposes(draft.purposes || []);
+    setFormState(draft.formState || null);
+    setReadingsDone(!!draft.progress?.readingsDone);
+    setDetailsAllDone(!!draft.progress?.detailsAllDone);
+    setLoggerUnavailable(!!draft.progress?.loggerUnavailable);
+    if (draft.progress?.visitSection) setVisitSection(draft.progress.visitSection);
+    setPendingSubmit(!!draft.pendingSubmit);
+    if (isLocalVisit(draft.visitId)) {
+      // Started offline: make sure the create is queued (the app may have closed right after starting) and try it now
+      const ref = draft.visitId.slice('local-'.length);
+      if (!(await getOps(draft.visitId)).some(op => op.type === 'visit_create')) {
+        await enqueueOp('visit_create', draft.visitId, { station_id: draft.station.id, station_name: draft.station.display_name, visited_at: new Date().toISOString(), client_ref: ref });
+      }
+      flushOutbox({ force: true });
+    } else if (navigator.onLine) {
+      prefetchVisitData(draft.station);
+    }
+    const restoredFiles = draft.files || [];
+    // Re-sync any already-uploaded files so hasUnmappedColumns + parseState are current
+    if (restoredFiles.some(f => f.dbId)) {
+      try {
+        const visit   = await getVisit(draft.visitId);
+        const dbFiles = visit.files || [];
+        const synced  = restoredFiles.map(f => {
+          if (!f.dbId) return f;
+          const db = dbFiles.find(d => d.id === f.dbId);
+          if (!db) return f;
+          return {
+            ...f,
+            parseState:         db.parse_status === 'parsed' ? 'parsed' : db.parse_status === 'error' ? 'error' : 'pending',
+            hasUnmappedColumns: db.has_unmapped_columns ?? false,
+            dateRange:          db.date_range_start ? `${db.date_range_start} — ${db.date_range_end}` : f.dateRange,
+            records:            db.record_count ?? f.records,
+            parseError:         db.parse_error  ?? null,
+            hasGap:             db.has_gap       ?? false,
+            gapDays:            db.gap_days      ?? null,
+          };
+        });
+        setVisitFiles(await reconcileFiles(draft.visitId, synced));
+      } catch {
+        setVisitFiles(await reconcileFiles(draft.visitId, restoredFiles));
+      }
+    } else {
+      setVisitFiles(await reconcileFiles(draft.visitId, restoredFiles));
+    }
+    setActiveTab('visit');
+  }
 
   // ── Debounced IDB save whenever draft state changes ────────────────────
   const persistDraft = useCallback((visitId, station, files, form, extra) => {
@@ -554,6 +559,67 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
     }
   }
 
+  // ── Keep the open visit for later ──────────────────────────────────────
+  // Moves it out of the way so another visit can be started or resumed. Works with no connection: everything
+  // stays on this device, and its readings and files keep sending in the background as usual.
+  function resetVisitState() {
+    setDraftVisit(null);
+    setVisitFiles([]);
+    setFormState(null);
+    setPurposes([]);
+    setReadingsDone(false);
+    setDetailsAllDone(false);
+    setLoggerUnavailable(false);
+    setPendingSubmit(false);
+    setVisitSection('details');
+  }
+
+  async function keepCurrentForLater() {
+    if (!draftVisit) return;
+    clearTimeout(saveTimer.current);         // the open-visit slot is cleared below; a late save must not refill it
+    await keepDraftForLater({
+      visitId: draftVisit.visitId, station: draftVisit.station, formState, files: visitFiles, user_id: auth?.id ?? null,
+      progress: { readingsDone, detailsAllDone, loggerUnavailable, visitSection },
+      pendingSubmit, purposes, sensorScope: draftVisit.sensorScope ?? null,
+    });
+    await clearDraft(auth?.id);
+    resetVisitState();
+  }
+
+  async function handleKeepAndStart() {
+    setShowDiscard(false);
+    await keepCurrentForLater();
+    if (pendingStation) {
+      await doStartVisit(pendingStation);
+      setPendingStation(null);
+    }
+  }
+
+  async function handleKeepAndClose() {
+    await keepCurrentForLater();
+    setShowAbandon(false);
+    setActiveTab('stations');
+  }
+
+  // Resume a visit kept on this device (no connection needed). An open visit is kept for later first.
+  async function resumeKept(key) {
+    const kept = await takeKeptDraft(auth?.id, key);
+    if (!kept) return;
+    const draft = { ...kept, visitId: resolveVisitId(kept.visitId), user_id: auth?.id ?? null };
+    // Finished or deleted from another device meanwhile: nothing left to resume (no connection: open it as kept)
+    if (!isLocalVisit(draft.visitId)) {
+      let v = null, gone = false;
+      try { v = await getVisit(draft.visitId); } catch (err) { gone = err?.status === 404; }
+      if (gone || (v && v.status !== 'draft')) {
+        showNotice('This visit is already closed.');
+        return;
+      }
+    }
+    if (draftVisit) await keepCurrentForLater();
+    await saveDraft(draft);
+    await openDraft(draft);
+  }
+
   // Remove a draft from the server too, so it does not stay behind as a draft nobody can open.
   async function cancelDraftEverywhere(vid) {
     if (isLocalVisit(vid)) {
@@ -588,7 +654,6 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
   // ── Resume a visit that is still a draft on the server ─────────────────
   // Readings, files, the visit date and time and the site notes are stored on the server, so they load back in.
   async function resumeServerDraft(visit, station) {
-    if (draftVisit) return;                  // finish or cancel the open visit first
     let full;
     try {
       full = await getVisit(visit.id);
@@ -600,6 +665,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       showNotice('This visit has already been submitted.');
       return;
     }
+    if (draftVisit) await keepCurrentForLater();   // the open visit stays on this device to resume later
     const files = (full.files || []).map(f => ({
       localId:            `server-${f.id}`,
       name:               f.original_name,
@@ -780,7 +846,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       )}
 
       {/* ── Sync status ─────────────────────────────────────────────── */}
-      {(isOffline || outbox.queued > 0 || outbox.failed > 0 || pendingSubmit) && (
+      {/* Being offline on its own is shown by the "Working offline" bar (components/OfflineBar.jsx) */}
+      {(outbox.queued > 0 || outbox.failed > 0 || pendingSubmit) && (
         <div
           className="bg-warning-light text-warning text-[12px] font-medium px-5 py-2 flex items-center gap-2 shrink-0 z-50"
           style={{ borderBottom: '1px solid rgba(230,81,0,0.2)' }}
@@ -792,9 +859,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
                   ? 'Visit ready — it will be submitted automatically when you are back online'
                   : 'Submitting visit…')
               : isOffline
-                ? (outbox.queued > 0
-                    ? `Offline — ${outbox.queued} item${outbox.queued !== 1 ? 's' : ''} saved on this device, will sync when you reconnect`
-                    : 'Offline — your entries are saved on this device and will sync when you reconnect')
+                ? `${outbox.queued} item${outbox.queued !== 1 ? 's' : ''} saved on this device, will sync when you reconnect`
                 : outbox.syncing
                   ? `Syncing ${outbox.queued} item${outbox.queued !== 1 ? 's' : ''}…`
                   : `${outbox.queued} item${outbox.queued !== 1 ? 's' : ''} waiting to sync`}
@@ -840,6 +905,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
           onResumeDraft={() => setActiveTab('visit')}
           currentDraftId={draftVisit?.visitId ?? null}
           onResumeServerDraft={resumeServerDraft}
+          keptDrafts={keptDrafts}
+          onResumeKept={resumeKept}
           initialSelectedId={landing?.stationId ?? null}
         />
       )}
@@ -995,7 +1062,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       {showDiscard && (
         <DiscardSheet
           stationName={draftVisit?.station?.display_name}
-          onKeep={() => { setShowDiscard(false); setPendingStation(null); }}
+          onBack={() => { setShowDiscard(false); setPendingStation(null); }}
+          onKeep={handleKeepAndStart}
           onDiscard={handleDiscardAndStart}
         />
       )}
@@ -1003,7 +1071,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       {showAbandon && (
         <AbandonSheet
           stationName={draftVisit?.station?.display_name}
-          onKeep={() => setShowAbandon(false)}
+          onBack={() => setShowAbandon(false)}
+          onKeep={handleKeepAndClose}
           onConfirm={handleAbandon}
           abandoning={abandoning}
         />

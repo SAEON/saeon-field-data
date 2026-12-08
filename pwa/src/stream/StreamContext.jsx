@@ -28,10 +28,12 @@ function writeSaved(userId, id) {
 }
 
 async function loadStations() {
+  let saved = [];
+  try { saved = await (await getDB()).getAll('stations'); } catch { /* IDB unavailable */ }
   try {
-    return await getStations();
+    return await getStations({ tryAnyway: saved.length === 0 });   // nothing saved yet: ask even on a poor link
   } catch {
-    try { return await (await getDB()).getAll('stations'); } catch { return []; }
+    return saved;
   }
 }
 

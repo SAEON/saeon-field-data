@@ -47,7 +47,7 @@ const FAMILY_LABELS = {
 };
 
 export default function SelectStation({ onStartVisit, hasDraft, draftStation, onResumeDraft, initialSelectedId = null,
-                                        currentDraftId = null, onResumeServerDraft }) {
+                                        currentDraftId = null, onResumeServerDraft, keptDrafts = [], onResumeKept }) {
   const { stations: allStations, loading } = useStations();
   const { family, label: streamLabel } = useStream();
   const auth = useAuth();
@@ -64,8 +64,12 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
   }, [userId, canResume]);
   useEffect(() => { loadDrafts(); }, [loadDrafts, currentDraftId]);
   useOnReconnect(loadDrafts);
+  // Visits kept for later on this device (resume with no connection). The server's copy of the same visit is
+  // left out of the list below: the device copy holds changes the server may not have yet.
+  const kept = keptDrafts.filter(d => !family || d.station?.data_family === family);
+  const keptIds = new Set(keptDrafts.map(d => String(d.visitId)));
   const unfinished = serverDrafts.filter(d =>
-    String(d.id) !== String(currentDraftId) && (!family || d.data_family === family));
+    String(d.id) !== String(currentDraftId) && !keptIds.has(String(d.id)) && (!family || d.data_family === family));
   // Inside a stream, only that stream's stations
   const stations = family ? allStations.filter(s => s.data_family === family) : allStations;
 
@@ -173,10 +177,30 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
         </div>
       )}
 
+      {kept.length > 0 && (
+        <div className="px-4 pt-3 pb-1 shrink-0">
+          <div className="text-[10px] font-medium text-text-light mb-1.5">Current drafts</div>
+          <div className="flex flex-col gap-1.5">
+            {kept.map(d => {
+              const keptAt = d.keptAt ? new Date(d.keptAt).toLocaleString('en-ZA', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+              return (
+                <div key={d.key} className="station-card" style={{ padding: '8px 12px', gap: 10, borderRadius: 12, cursor: 'default' }}>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium text-text-dark truncate" style={{ fontSize: 12 }}>{d.station?.display_name}</div>
+                    <div className="text-[10px] text-text-light mt-0.5">Saved {keptAt}</div>
+                  </div>
+                  <button onClick={() => onResumeKept(d.key)} className="resume-btn shrink-0">Resume →</button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {unfinished.length > 0 && (
         <div className="px-4 pt-3 pb-1 shrink-0">
           <div className="text-[10px] font-medium text-text-light mb-1.5">
-            Your unfinished visits{hasDraft ? ' · finish or cancel the open visit to continue one of these' : ''}
+            Your unfinished visits
           </div>
           <div className="flex flex-col gap-1.5">
             {unfinished.map(d => {
@@ -191,8 +215,7 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
                       Started {started} · {d.reading_count ?? 0} reading{d.reading_count === 1 ? '' : 's'} · {d.file_count ?? 0} file{d.file_count === 1 ? '' : 's'}
                     </div>
                   </div>
-                  <button onClick={() => onResumeServerDraft(d, station)} disabled={hasDraft}
-                    className="resume-btn shrink-0" style={{ opacity: hasDraft ? 0.4 : 1 }}>
+                  <button onClick={() => onResumeServerDraft(d, station)} className="resume-btn shrink-0">
                     Resume →
                   </button>
                 </div>

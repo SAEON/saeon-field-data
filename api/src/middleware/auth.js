@@ -47,12 +47,15 @@ async function requireAuth(req, res, next) {
       const resp = await fetch(`${process.env.KRATOS_PUBLIC_URL}/sessions/whoami`, {
         headers: { Cookie: cookie },
       });
+      // Kratos itself failing is not the user's session: 503 lets the app retry instead of asking to sign in again
+      if (resp.status >= 500) return res.status(503).json({ error: 'Sign-in service unavailable' });
       if (!resp.ok) return res.status(401).json({ error: 'Invalid or expired session' });
       const body = await resp.json();
       identity = { ...body.identity, _session: { id: body.id, authenticated_at: body.authenticated_at } };
       setCached(cookie, identity);
     } catch {
-      return res.status(401).json({ error: 'Auth service unreachable' });
+      // Kratos down or unreachable: a server problem, not an expired session (a 401 would pause the app's queue)
+      return res.status(503).json({ error: 'Sign-in service unavailable' });
     }
   }
 

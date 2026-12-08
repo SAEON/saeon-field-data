@@ -30,9 +30,11 @@ export async function submitLogin(flowId, csrfToken, identifier, password) {
 //   { status: 'ok', session }  — signed in
 //   { status: 'none' }         — the server says there is no session (401/403)
 //   { status: 'unreachable' }  — network error, timeout, 5xx, or a non-JSON reply (captive portal)
-export async function checkSession(timeoutMs = 8000) {
+// tryAnyway: nothing is saved on this device to fall back on (first sign-in), or the user has just signed in,
+// so ask the server even if the app has switched to offline mode (the timeout still applies).
+export async function checkSession({ timeoutMs = 8000, tryAnyway = false } = {}) {
   // No usable connection: don't make the app wait for a request that will hang
-  if (!(await ensureLink())) return { status: 'unreachable' };
+  if (!tryAnyway && !(await ensureLink())) return { status: 'unreachable' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

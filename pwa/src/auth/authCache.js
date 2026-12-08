@@ -20,6 +20,8 @@ export async function hasUnsentWork(userId) {
   try {
     const db = await getDB();
     if (await db.get('draft_visit', `user:${userId}`)) return true;
+    // a visit kept for later on this device
+    if ((await db.getAllKeys('draft_visit')).some(k => typeof k === 'string' && k.startsWith(`parked:${userId}:`))) return true;
     return (await db.getAll('outbox')).some(o => o.user_id === userId);
   } catch { return false; }
 }
