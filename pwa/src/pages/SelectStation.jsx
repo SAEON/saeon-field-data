@@ -47,7 +47,7 @@ const FAMILY_LABELS = {
 };
 
 export default function SelectStation({ onStartVisit, hasDraft, draftStation, onResumeDraft, initialSelectedId = null,
-                                        currentDraftId = null, onResumeServerDraft, keptDrafts = [], onResumeKept }) {
+                                        currentDraftId = null, onResumeServerDraft, keptDrafts = [], onResumeKept, onRemoveDraft }) {
   const { stations: allStations, loading } = useStations();
   const { family, label: streamLabel } = useStream();
   const auth = useAuth();
@@ -64,12 +64,29 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
   }, [userId, canResume]);
   useEffect(() => { loadDrafts(); }, [loadDrafts, currentDraftId]);
   useOnReconnect(loadDrafts);
+  // Draft the user asked to remove (confirmed in a sheet first): { key } or { visitId }, plus its station name
+  const [toRemove, setToRemove] = useState(null);
+  const [removing, setRemoving] = useState(false);
+  const [removedIds, setRemovedIds] = useState(() => new Set());   // hide at once, even before the server list refreshes
+  async function confirmRemove() {
+    setRemoving(true);
+    try {
+      await onRemoveDraft?.({ key: toRemove.key, visitId: toRemove.visitId });
+      // hide its server copy too (a kept draft is also in the server's list until the removal reaches it)
+      setRemovedIds(prev => new Set(prev).add(String(toRemove.hideId)));
+      loadDrafts();
+    } finally {
+      setRemoving(false);
+      setToRemove(null);
+    }
+  }
+
   // Visits kept for later on this device (resume with no connection). The server's copy of the same visit is
   // left out of the list below: the device copy holds changes the server may not have yet.
   const kept = keptDrafts.filter(d => !family || d.station?.data_family === family);
   const keptIds = new Set(keptDrafts.map(d => String(d.visitId)));
   const unfinished = serverDrafts.filter(d =>
-    String(d.id) !== String(currentDraftId) && !keptIds.has(String(d.id)) && (!family || d.data_family === family));
+    String(d.id) !== String(currentDraftId) && !keptIds.has(String(d.id)) && !removedIds.has(String(d.id)) && (!family || d.data_family === family));
   // Inside a stream, only that stream's stations
   const stations = family ? allStations.filter(s => s.data_family === family) : allStations;
 
@@ -189,6 +206,9 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
                     <div className="font-medium text-text-dark truncate" style={{ fontSize: 12 }}>{d.station?.display_name}</div>
                     <div className="text-[10px] text-text-light mt-0.5">Saved {keptAt}</div>
                   </div>
+                  {onRemoveDraft && (
+                    <button onClick={() => setToRemove({ key: d.key, hideId: d.visitId, name: d.station?.display_name })} className="remove-btn shrink-0">Remove</button>
+                  )}
                   <button onClick={() => onResumeKept(d.key)} className="resume-btn shrink-0">Resume →</button>
                 </div>
               );
@@ -215,6 +235,9 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
                       Started {started} · {d.reading_count ?? 0} reading{d.reading_count === 1 ? '' : 's'} · {d.file_count ?? 0} file{d.file_count === 1 ? '' : 's'}
                     </div>
                   </div>
+                  {onRemoveDraft && (
+                    <button onClick={() => setToRemove({ visitId: d.id, hideId: d.id, name: d.station_display_name })} className="remove-btn shrink-0">Remove</button>
+                  )}
                   <button onClick={() => onResumeServerDraft(d, station)} className="resume-btn shrink-0">
                     Resume →
                   </button>
@@ -339,6 +362,31 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
 
         <div className="h-4" />
       </div>
+
+      {/* Remove a draft: same wording and look as Cancel visit. Tap outside to go back. */}
+      {toRemove && (
+        <div className="back-sheet-overlay" onClick={e => e.target === e.currentTarget && !removing && setToRemove(null)}>
+          <div className="back-sheet">
+            <div className="text-[15px] font-bold text-text-dark mb-1.5">
+              Remove this draft?
+            </div>
+            <div className="text-[13px] text-text-light mb-5 leading-relaxed">
+              The draft visit for <strong>{toRemove.name}</strong> will be permanently deleted — including any uploaded files and readings. This cannot be undone.
+            </div>
+            <div className="flex gap-2.5">
+              <button onClick={() => setToRemove(null)} disabled={removing}
+                className="flex-1 h-12 border-[1.5px] border-border rounded-xl bg-white text-text-med text-sm font-medium">
+                Keep draft
+              </button>
+              <button onClick={confirmRemove} disabled={removing}
+                className="flex-1 h-12 border-none rounded-xl text-white text-sm font-medium"
+                style={{ background: 'var(--color-error)' }}>
+                {removing ? 'Removing…' : 'Remove'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

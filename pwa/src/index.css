@@ -501,6 +501,20 @@ input, select, textarea {
   white-space: nowrap;
 }
 
+/* Next to Resume on the draft lists: same size, quieter */
+.remove-btn {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: white;
+  color: var(--color-error);
+  border: 1.5px solid var(--color-border);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* =============================================================================
    WORKSPACE — BOTTOM TAB BAR
 ============================================================================= */

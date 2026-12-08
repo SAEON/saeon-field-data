@@ -638,6 +638,19 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
     }
   }
 
+  // Remove a draft from the Field landing page without opening it: one kept on this device (key) or one
+  // that is only on the server (visitId). Same as Cancel visit: offline, the server part is sent later.
+  async function removeDraft({ key, visitId }) {
+    let vid = visitId;
+    if (key) {
+      const kept = await takeKeptDraft(auth?.id, key);   // the owner's own drafts only
+      if (!kept) return;
+      vid = resolveVisitId(kept.visitId);
+    }
+    await cancelDraftEverywhere(vid);
+    showNotice('Draft removed.');
+  }
+
   async function handleDiscardAndStart() {
     setShowDiscard(false);
     if (draftVisit) await cancelDraftEverywhere(draftVisit.visitId);
@@ -907,6 +920,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
           onResumeServerDraft={resumeServerDraft}
           keptDrafts={keptDrafts}
           onResumeKept={resumeKept}
+          onRemoveDraft={removeDraft}
           initialSelectedId={landing?.stationId ?? null}
         />
       )}
