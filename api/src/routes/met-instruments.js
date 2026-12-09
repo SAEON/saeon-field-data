@@ -174,10 +174,34 @@ router.post('/stations/:id/sensors', async (req, res, next) => {
   }
 });
 
+// Body (optional): { effective_to: 'YYYY-MM-DD' } — the date the sensor came off. Without it the sensor is
+// retired now (a field visit). With it, past changes can be recorded when setting up a station's history.
 router.patch('/stations/:id/sensors/:sensorId/decommission', async (req, res, next) => {
   try {
-    const row = await db.decommissionSensor(parseInt(req.params.sensorId, 10));
-    if (!row) return res.status(404).json({ error: 'Sensor not found or already decommissioned' });
+    const stationId = parseInt(req.params.id, 10);
+    const sensorId  = parseInt(req.params.sensorId, 10);
+    const sensor    = await db.getStationSensorById(sensorId);
+    if (!sensor || sensor.station_id !== stationId || sensor.effective_to) {
+      return res.status(404).json({ error: 'Sensor not found or already retired' });
+    }
+
+    let effectiveTo = null;
+    const raw = req.body?.effective_to;
+    if (raw != null && raw !== '') {
+      if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw) || isNaN(new Date(raw).getTime())) {
+        return res.status(400).json({ error: 'The end date must be a date (YYYY-MM-DD)' });
+      }
+      const saDate = d => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });   // YYYY-MM-DD, local
+      const today = saDate(Date.now());
+      if (raw > today) return res.status(400).json({ error: 'The end date cannot be in the future' });
+      const deployed = saDate(sensor.effective_from);
+      if (raw < deployed) return res.status(400).json({ error: `The end date cannot be before the sensor was deployed (${deployed})` });
+      effectiveTo = raw === today ? null : raw;   // today: use the current time, as a visit would
+    }
+
+    const row = await db.decommissionSensor(sensorId, { stationId, effectiveTo });
+    if (!row) return res.status(404).json({ error: 'Sensor not found or already retired' });
+    db.recordAudit({ actorId: req.user?.id, action: 'sensor.retire', targetType: 'station_sensor', targetId: sensorId, requestId: req.id, detail: { station_id: stationId, effective_to: row.effective_to } });
     res.json(row);
   } catch (err) {
     next(err);

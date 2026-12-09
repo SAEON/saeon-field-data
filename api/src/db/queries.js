@@ -1973,13 +1973,21 @@ async function getCalibrationReview(stationId = null) {
   return flags;
 }
 
-async function decommissionSensor(stationSensorId) {
+// Retire a sensor: now (during a visit) or from a given date (setting up a station's history).
+// stationId, when given, makes sure the sensor belongs to that station.
+async function decommissionSensor(stationSensorId, { stationId = null, effectiveTo = null } = {}) {
   const result = await pool.query(`
     UPDATE station_sensors
-    SET    effective_to = NOW()
+    SET    effective_to = GREATEST(COALESCE($2::timestamptz, NOW()), effective_from)   -- never before it was deployed
     WHERE  id = $1 AND effective_to IS NULL
+      AND  ($3::int IS NULL OR station_id = $3)
     RETURNING *
-  `, [stationSensorId]);
+  `, [stationSensorId, effectiveTo, stationId]);
+  return result.rows[0] || null;
+}
+
+async function getStationSensorById(stationSensorId) {
+  const result = await pool.query('SELECT * FROM station_sensors WHERE id = $1', [stationSensorId]);
   return result.rows[0] || null;
 }
 
@@ -2421,6 +2429,7 @@ module.exports = {
   getSensorHistoryForStation,
   assignSensorToStation,
   decommissionSensor,
+  getStationSensorById,
   getActiveTransferStandards,
   createCalibrationCheck,
   getOffsetInEffect,

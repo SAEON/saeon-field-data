@@ -441,8 +441,11 @@ export function getStationMetData(stationId, { from, to, category = 'temperature
   return request(`/api/stations/${stationId}/met?${params}`);
 }
 
-export function decommissionSensor(stationId, sensorId) {
-  return request(`/api/stations/${stationId}/sensors/${sensorId}/decommission`, { method: 'PATCH' });
+// effectiveTo (optional, 'YYYY-MM-DD'): when the sensor came off. Omitted: retired now.
+export function decommissionSensor(stationId, sensorId, effectiveTo = null) {
+  return request(`/api/stations/${stationId}/sensors/${sensorId}/decommission`, effectiveTo
+    ? { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ effective_to: effectiveTo }) }
+    : { method: 'PATCH' });
 }
 
 export function assignSensor(stationId, data) {

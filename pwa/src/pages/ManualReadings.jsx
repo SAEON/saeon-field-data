@@ -2758,8 +2758,9 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
               extraReady={!metActs.has('instrument_change') || sensorConfirmationDone}
             >
               {({ locked }) => (<>
+          {/* Each section needs its own key: siblings sharing one key get duplicated or left behind as dead copies */}
           {(metActs.has('maintenance') || metActs.has('calibration_check') || metActs.has('instrument_change')) && (
-            <SensorScopePicker key={instrumentChangeKey} stationId={stationId} scope={sensorScope} onChange={onScopeChange} />
+            <SensorScopePicker key={`picker-${instrumentChangeKey}`} stationId={stationId} scope={sensorScope} onChange={onScopeChange} />
           )}
           {metActs.has('instrument_change') && (
             <MetSensorConfirmationSection
@@ -2777,7 +2778,7 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
           )}
           {metActs.has('maintenance') && (!metActs.has('instrument_change') || sensorConfirmationDone) && (
             <MetSensorMaintenanceSection
-              key={instrumentChangeKey}
+              key={`maintenance-${instrumentChangeKey}`}
               stationId={stationId}
               saved={saved}
               onSave={handleSave}
@@ -2788,7 +2789,7 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
           )}
           {metActs.has('calibration_check') && (!metActs.has('instrument_change') || sensorConfirmationDone) && (
             <MetCalibrationSection
-              key={instrumentChangeKey}
+              key={`calibration-${instrumentChangeKey}`}
               visitId={visitId}
               stationId={stationId}
               onComplete={setCalibrationAllSaved}

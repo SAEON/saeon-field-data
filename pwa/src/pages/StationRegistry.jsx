@@ -5,7 +5,7 @@ import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import ProfileButton from '../auth/ProfileSheet.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
 import HeaderTitle from '../components/HeaderTitle.jsx';
-import { getStationsRegistry, createStation, updateStation, deactivateStation, getStationCoverage, getUsers, getInstrumentHistory, createInstrumentRecord, getVisits, getMetInstrumentTypes, getStationSensors, getStationSensorHistory, assignSensor, getBarologgerStations, getDepartments } from '../services/api.js';
+import { getStationsRegistry, createStation, updateStation, deactivateStation, getStationCoverage, getUsers, getInstrumentHistory, createInstrumentRecord, getVisits, getMetInstrumentTypes, getStationSensors, getStationSensorHistory, assignSensor, decommissionSensor, getBarologgerStations, getDepartments } from '../services/api.js';
 
 const DATA_FAMILY_OPTIONS = [
   { value: 'groundwater', label: 'Groundwater' },
@@ -67,6 +67,38 @@ function formatDate(iso) {
 }
 
 // ── Station form sheet ───────────────────────────────────────────────────────
+// One box holding the technician's name. Matches show only while typing; picking one fills the box.
+// Emptying the box means no technician.
+function TechnicianPicker({ people, selectedId, onSelect, large = false }) {
+  const selectedName = people.find(u => String(u.id) === String(selectedId))?.full_name ?? '';
+  const [text, setText] = useState(selectedName);
+  useEffect(() => { setText(selectedName); }, [selectedName]);   // the list loads after the form opens
+
+  const typing  = text.trim() !== '' && text !== selectedName;
+  const matches = typing ? people.filter(u => matchesPerson(u, text)) : [];
+  const size    = large ? { h: 'h-10', font: 13 } : { h: 'h-9', font: 12 };
+
+  return (
+    <div>
+      <input type="search" value={text} placeholder="Search by name or email"
+        onChange={e => { setText(e.target.value); if (!e.target.value.trim()) onSelect(''); }}
+        className={`w-full ${size.h} px-2.5 rounded-lg border border-border bg-white text-text-dark`} style={{ fontSize: size.font }} />
+      {typing && (
+        <div className="flex flex-col gap-1 mt-1.5 overflow-y-auto" style={{ maxHeight: 200 }}>
+          {matches.map(u => (
+            <button key={u.id} type="button" onClick={() => { onSelect(u.id); setText(u.full_name ?? ''); }}
+              className="text-left px-2.5 py-2 rounded-lg border border-border bg-white" style={{ fontSize: size.font }}>
+              <div className="text-text-dark">{u.full_name}</div>
+              <div className="text-[11px] text-text-light">{u.email}</div>
+            </button>
+          ))}
+          {matches.length === 0 && <div className="text-[12px] text-text-light py-1">No matches.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StationSheet({ station, onClose, onSaved }) {
   const isNew = !station?.id;
   const [createdStation, setCreatedStation] = useState(null); // met stations stay open after create
@@ -93,23 +125,16 @@ function StationSheet({ station, onClose, onSaved }) {
     surveyed_at:             station?.surveyed_at ? station.surveyed_at.slice(0, 10) : '',
   });
   const [technicians,        setTechnicians]        = useState([]);
-  const [techSearch,         setTechSearch]         = useState('');
   const [barologgerStations, setBarologgerStations] = useState([]);
   const [nodes,              setNodes]              = useState([]);
   const [saving, setSaving] = useState(false);
   const [error,  setError]  = useState(null);
   const [nestedBarologger,   setNestedBarologger]   = useState(false);
-  const [confirmDiscard,     setConfirmDiscard]     = useState(false);
 
-  // Closing by the X, Esc or the grey area asks first when something has been typed
-  const initialForm = useRef(null);
-  if (initialForm.current === null) initialForm.current = JSON.stringify(form);
-  const dirty = JSON.stringify(form) !== initialForm.current;
-
+  // Cancel, the X, Esc or the grey area close the form; unsaved changes are dropped
   function requestClose() {
     if (saving) return;
-    if (dirty) setConfirmDiscard(true);
-    else onClose();
+    onClose();
   }
 
   const closeRef = useRef(requestClose);
@@ -125,10 +150,7 @@ function StationSheet({ station, onClose, onSaved }) {
     getUsers()
       .then(all => {
         const people = assignableUsers(all);
-        setTechnicians(people);
-        // Editing a station that already has someone assigned: show their name in the search field
-        const current = people.find(u => String(u.id) === String(station?.assigned_technician_id));
-        if (current) setTechSearch(current.full_name ?? '');
+        setTechnicians(people);   // the picker shows the assigned person's name from this list
       })
       .catch(() => setTechnicians([]));
     getBarologgerStations().then(setBarologgerStations).catch(() => {});
@@ -251,15 +273,6 @@ function StationSheet({ station, onClose, onSaved }) {
               className="flex items-center justify-center rounded-lg border-none bg-transparent text-text-light"
               style={{ width: 32, height: 32, fontSize: 18, lineHeight: 1 }}>✕</button>
           </div>
-          {confirmDiscard && (
-            <div className="flex items-center justify-between gap-2 mt-2 px-3 py-2 rounded-lg bg-surface text-[12px] text-text-dark">
-              <span>Discard your changes?</span>
-              <span className="flex gap-3 shrink-0">
-                <button onClick={() => setConfirmDiscard(false)} className="bg-transparent border-none p-0 font-medium text-text-light" style={{ fontSize: 12 }}>Keep editing</button>
-                <button onClick={onClose} className="bg-transparent border-none p-0 font-medium text-navy" style={{ fontSize: 12 }}>Discard</button>
-              </span>
-            </div>
-          )}
         </div>
 
         <div className="flex flex-col gap-3.5">
@@ -420,25 +433,8 @@ function StationSheet({ station, onClose, onSaved }) {
 
           <div>
             <div className={labelCls}>Assigned technician</div>
-            <input className={`${inputCls} mb-1.5`} type="search" value={techSearch}
-              onChange={e => setTechSearch(e.target.value)}
-              placeholder="Search by name or email" style={{ fontSize: 12 }}/>
-            <select className={inputCls} value={form.assigned_technician_id}
-              onChange={e => {
-                const id = e.target.value;
-                set('assigned_technician_id', id);
-                setTechSearch(technicians.find(u => String(u.id) === id)?.full_name ?? '');
-              }} style={{ fontSize: 12 }}>
-              <option value="">{station?.assigned_technician_id ? 'Remove assignment' : 'Unassigned'}</option>
-              {technicians.filter(u => {
-                const q = techSearch.trim().toLowerCase();
-                if (String(u.id) === String(form.assigned_technician_id)) return true; // keep the current choice
-                if (!q) return false;                                                 // nobody until something is typed
-                return matchesPerson(u, q);
-              }).map(u => (
-                <option key={u.id} value={u.id}>{u.full_name}</option>
-              ))}
-            </select>
+            <TechnicianPicker people={technicians} selectedId={form.assigned_technician_id}
+              onSelect={id => set('assigned_technician_id', id)} />
           </div>
 
           <div>
@@ -692,6 +688,7 @@ function MetSensorsSection({ station }) {
   const [error,         setError]         = useState(null);
   const [historyOpen,   setHistoryOpen]   = useState(false);
   const [history,       setHistory]       = useState(null);
+  const [retiring,      setRetiring]      = useState(null);   // { id, date, saving, error } — the sensor being retired
 
   useEffect(() => {
     if (!station?.id) return;
@@ -736,6 +733,18 @@ function MetSensorsSection({ station }) {
     } catch (err) {
       setError(err.message);
       setSaveState('error');
+    }
+  }
+
+  async function handleRetire() {
+    setRetiring(r => ({ ...r, saving: true, error: null }));
+    try {
+      await decommissionSensor(station.id, retiring.id, retiring.date);
+      setSensors(await getStationSensors(station.id));
+      setHistory(null);   // refetch on next open
+      setRetiring(null);
+    } catch (err) {
+      setRetiring(r => ({ ...r, saving: false, error: err.message }));
     }
   }
 
@@ -826,7 +835,8 @@ function MetSensorsSection({ station }) {
       )}
 
       {sensors?.map(s => (
-        <div key={s.id} className="flex items-start justify-between py-1.5 border-b border-border last:border-0">
+        <div key={s.id} className="py-1.5 border-b border-border last:border-0">
+        <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-[12px] font-medium text-text-dark">
               {s.label}
@@ -848,6 +858,37 @@ function MetSensorsSection({ station }) {
               </div>
             )}
           </div>
+          {retiring?.id !== s.id && (
+            <button onClick={() => setRetiring({ id: s.id, date: new Date().toLocaleDateString('en-CA'), saving: false, error: null })}
+              className="text-[11px] font-medium text-text-light bg-transparent border-none p-0 shrink-0" style={{ fontSize: 11 }}>
+              Retire
+            </button>
+          )}
+        </div>
+        {retiring?.id === s.id && (
+          <div className="mt-2 flex flex-col gap-2 rounded-lg p-2.5" style={{ background: 'var(--color-surface)' }}>
+            <label className="text-[11px] font-medium text-text-dark">
+              Removed from the station on
+              <input type="date" value={retiring.date}
+                min={s.effective_from ? new Date(s.effective_from).toLocaleDateString('en-CA') : undefined}
+                max={new Date().toLocaleDateString('en-CA')}
+                onChange={e => setRetiring(r => ({ ...r, date: e.target.value, error: null }))}
+                className="field-input mt-1" style={{ height: 36, fontSize: 12 }} />
+            </label>
+            <div className="text-[10px] text-text-light">It stays in the deployment history.</div>
+            {retiring.error && <div className="text-[11px] text-error">{retiring.error}</div>}
+            <div className="flex gap-2">
+              <button onClick={() => setRetiring(null)} disabled={retiring.saving}
+                className="flex-1 h-8 rounded-lg text-[12px] font-medium bg-white text-text-dark" style={{ border: '1px solid var(--color-border)' }}>
+                Cancel
+              </button>
+              <button onClick={handleRetire} disabled={!retiring.date || retiring.saving}
+                className="flex-1 h-8 rounded-lg text-[12px] font-bold border-none bg-navy text-white" style={{ opacity: !retiring.date || retiring.saving ? 0.5 : 1 }}>
+                {retiring.saving ? 'Retiring…' : 'Retire sensor'}
+              </button>
+            </div>
+          </div>
+        )}
         </div>
       ))}
 
@@ -1008,7 +1049,6 @@ const STREAM_LABEL = {
 function AssignTechnicianSheet({ station, onClose, onAssigned }) {
   const [users,    setUsers]    = useState([]);
   const [loading,  setLoading]  = useState(true);
-  const [search,   setSearch]   = useState('');
   const [selected, setSelected] = useState(station.assigned_technician_id ?? '');
   const [saving,   setSaving]   = useState(false);
   const [error,    setError]    = useState(null);
@@ -1017,19 +1057,12 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
     getUsers()
       .then(all => {
         setUsers(all || []);
-        // Show the person already assigned, so the sheet opens on the current choice
-        const current = (all || []).find(u => String(u.id) === String(station.assigned_technician_id));
-        if (current) setSearch(current.full_name ?? '');
       })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [station.assigned_technician_id]);
 
   const assignable = assignableUsers(users);
-
-  const filtered = search.trim()
-    ? assignable.filter(u => matchesPerson(u, search))
-    : [];
 
   async function handleSave() {
     setSaving(true);
@@ -1054,56 +1087,11 @@ function AssignTechnicianSheet({ station, onClose, onAssigned }) {
         <div className="text-[15px] font-bold text-text-dark mb-1">Assign technician</div>
         <div className="text-[12px] text-text-light mb-3">{station.display_name}</div>
 
-        {/* Search input */}
-        <input
-          type="text"
-          placeholder="Search by name or email…"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          autoFocus
-          className="w-full h-10 px-3 rounded-xl border border-border bg-white text-[13px] text-text-dark mb-2" style={{ fontSize: 13 }}/>
-
-        {/* User list */}
-        <div className="flex flex-col gap-1.5 mb-3 overflow-y-auto" style={{ maxHeight: 220 }}>
-          {loading && (
-            <div className="text-center text-[13px] text-text-light py-4">Loading…</div>
-          )}
-          {!loading && (
-            <button
-              onClick={() => { setSelected(''); setSearch(''); }}
-              className="text-left px-3 py-2.5 rounded-xl border text-[13px]"
-              style={{ fontSize: 13,
-                borderColor: selected === '' ? 'var(--color-navy)' : 'var(--color-border)',
-                background:  selected === '' ? '#EAF0FB' : 'white',
-                fontWeight:  selected === '' ? 600 : 400 }}
-            >
-              {station.assigned_technician_id ? 'Remove assignment' : 'Unassigned'}
-            </button>
-          )}
-          {!loading && filtered.map(u => (
-            <button
-              key={u.id}
-              onClick={() => { setSelected(u.id); setSearch(u.full_name ?? ''); }}
-              className="text-left px-3 py-2.5 rounded-xl border text-[13px]"
-              style={{ fontSize: 13,
-                borderColor: String(selected) === String(u.id) ? 'var(--color-navy)' : 'var(--color-border)',
-                background:  String(selected) === String(u.id) ? '#EAF0FB' : 'white',
-                fontWeight:  String(selected) === String(u.id) ? 600 : 400 }}
-            >
-              <div className="text-text-dark">{u.full_name}</div>
-              <div className="text-[11px] text-text-light">{u.email}</div>
-            </button>
-          ))}
-          {!loading && !search.trim() && (
-            <div className="text-center text-[13px] text-text-light py-3">
-              Type a name or email to search
-            </div>
-          )}
-          {!loading && search.trim() && filtered.length === 0 && (
-            <div className="text-center text-[13px] text-text-light py-3">No matches.</div>
-          )}
+        <div className="mb-3">
+          {loading
+            ? <div className="text-center text-[13px] text-text-light py-4">Loading…</div>
+            : <TechnicianPicker people={assignable} selectedId={selected} onSelect={setSelected} large />}
         </div>
-
 
         {error && <div className="text-[12px] text-error mb-3">{error}</div>}
 
