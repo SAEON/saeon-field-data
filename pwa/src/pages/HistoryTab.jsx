@@ -76,7 +76,7 @@ const READING_META = {
   dipper_depth:           { label: 'Dipper depth',          unit: 'm'  },
   dipper_time:            { label: 'Time of measurement',   unit: ''   },
   water_colour:           { label: 'Water colour',          unit: ''   },
-  battery_voltage:        { label: 'Logger battery',        unit: '%'  },
+  battery_voltage:        { label: 'Battery level',         unit: '%'  },
   overall_site_condition: { label: 'Site condition',        unit: ''   },
   gauge_condition:        { label: 'Raingauge condition',   unit: ''   },
   gauge_reading:          { label: 'Rainfall in gauge',     unit: 'mm' },
@@ -139,7 +139,8 @@ function formatIfDate(text) {
 function readingValue(r) {
   if (r.value_numeric != null) {
     const meta = READING_META[r.reading_type];
-    const unit = r.unit || meta?.unit || '';
+    // A logger's battery is always a percentage, even on older entries saved with the unit "V"
+    const unit = r.reading_type === 'battery_voltage' ? '%' : (r.unit || meta?.unit || '');
     return unit ? `${r.value_numeric} ${unit}` : String(r.value_numeric);
   }
   const text = r.value_text ?? '';

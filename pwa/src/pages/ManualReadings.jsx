@@ -971,7 +971,7 @@ function BarologgerForm({ saved, onSave }) {
     const now = new Date().toISOString();
     const saves = [];
     saves.push(() => onSave({ reading_type: 'logger_activities', value_text: JSON.stringify([...loggerActs]), recorded_at: now }));
-    if (battery) saves.push(() => onSave({ reading_type: 'battery_voltage', value_numeric: parseFloat(battery), unit: 'V', recorded_at: now }));
+    if (battery) saves.push(() => onSave({ reading_type: 'battery_voltage', value_numeric: parseFloat(battery), unit: '%', recorded_at: now }));
     saves.push(() => onSave({ reading_type: 'overall_site_condition', value_text: loggerCond, recorded_at: now }));
     try {
       const queued = await runSaves(saves);
@@ -1010,16 +1010,15 @@ function BarologgerForm({ saved, onSave }) {
 
       <div className="form-card">
         <div className="flex items-baseline justify-between mb-1.5">
-          <div className="text-[12px] font-medium text-text-dark">Battery voltage</div>
-          <span className="text-[10px] text-text-light">Optional</span>
+          <div className="text-[12px] font-medium text-text-dark">Battery level</div>
         </div>
         <div className="relative" style={{ display: 'inline-block' }}>
-          <input type="number" step="0.1" placeholder="0.0"
+          <input type="number" step="1" min="0" max="100" placeholder="0"
             value={battery} onChange={e => { setBattery(e.target.value); setSaveState('idle'); }}
             disabled={locked}
             className={`field-input ${battery ? 'field-input--active' : ''}`}
             style={{ height: 36, width: 110, paddingRight: 28 }} />
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">V</span>
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">%</span>
         </div>
       </div>
 
@@ -1126,7 +1125,7 @@ function GroundwaterForm({ saved, onSave, stationId }) {
     if (waterColour)
       saves.push(() => onSave({ reading_type: 'water_colour', value_text: waterColour, recorded_at: now }));
     if (battery)
-      saves.push(() => onSave({ reading_type: 'battery_voltage', value_numeric: parseFloat(battery), unit: 'V', recorded_at: now }));
+      saves.push(() => onSave({ reading_type: 'battery_voltage', value_numeric: parseFloat(battery), unit: '%', recorded_at: now }));
     saves.push(() => onSave({ reading_type: 'overall_site_condition', value_text: siteCond, recorded_at: now }));
 
     try {
@@ -1262,16 +1261,15 @@ function GroundwaterForm({ saved, onSave, stationId }) {
 
       <div className="form-card">
         <div className="flex items-baseline justify-between mb-1.5">
-          <div className="text-[12px] font-medium text-text-dark">Battery voltage</div>
-          <span className="text-[10px] text-text-light">Optional</span>
+          <div className="text-[12px] font-medium text-text-dark">Battery level</div>
         </div>
         <div className="relative" style={{ display: 'inline-block' }}>
-          <input type="number" step="0.1" placeholder="0.0"
+          <input type="number" step="1" min="0" max="100" placeholder="0"
             value={battery} onChange={e => { setBattery(e.target.value); setSaveState('idle'); }}
             disabled={locked}
             className={`field-input ${battery ? 'field-input--active' : ''}`}
             style={{ height: 36, width: 110, paddingRight: 28 }} />
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">V</span>
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">%</span>
         </div>
       </div>
 
