@@ -1,8 +1,8 @@
-// Per station type: what the station's calculation produces and where its usual causes of failure live.
+// Per station type: the name of the station's calculation.
 // Met stations have no calculation (their readings are used as read).
 export const CALCULATION = {
-  rainfall:    { name: 'Rainfall calculation',    hint: "for example the station's rainfall settings" },
-  groundwater: { name: 'Water level calculation', hint: 'for example the barologger assigned to the borehole or its dipper readings' },
+  rainfall:    { name: 'Rainfall calculation' },
+  groundwater: { name: 'Water level calculation' },
 };
 
 export function calculationName(family) {

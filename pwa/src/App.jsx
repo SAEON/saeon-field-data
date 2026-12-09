@@ -3,6 +3,7 @@ import { loadDraft, saveDraft, clearDraft, removeLegacyDraft, keepDraftForLater,
 import { createVisit, submitVisit, abandonVisit, getVisit, isTransientError, prefetchVisitData } from './services/api.js';
 import { enqueueOp, getOps, onOpSynced, onOpEvent, flushOutbox, clearVisitOps, discardLocalVisit, resolveVisitId } from './services/outbox.js';
 import { isLocalVisit, newLocalVisitId } from './utils/visitId.js';
+import { isLinkDown, subscribeLink } from './services/link.js';
 import { detailsFromVisit } from './utils/prefill.js';
 import { isRoutine, initialScope, detailsRequired, filesRequired } from './utils/visitPurpose.js';
 import { hasStoredFile } from './services/uploadQueue.js';  // also registers the upload handlers
@@ -349,19 +350,9 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
   const [installDismissed, setInstallDismissed] = useState(false);
   const [isInstalled, setIsInstalled] = useState(isStandaloneDisplayMode());
 
-  // Offline indicator
-  const [isOffline, setIsOffline] = useState(!navigator.onLine);
-
-  useEffect(() => {
-    function handleOnline()  { setIsOffline(false); }
-    function handleOffline() { setIsOffline(true);  }
-    window.addEventListener('online',  handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online',  handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
+  // Offline indicator: no signal, or a link too poor to use (the app then works from the device; see services/link.js)
+  const [isOffline, setIsOffline] = useState(isLinkDown());
+  useEffect(() => subscribeLink(setIsOffline), []);
 
   useEffect(() => {
     function handleBeforeInstallPrompt(event) {
@@ -548,7 +539,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       if (startedOffline) {
         track('offline_start');
         await enqueueOp('visit_create', visitId, { station_id: station.id, station_name: station.display_name, visited_at: startedAt, client_ref: clientRef });
-        showNotice('Visit started on this device — it registers with the server when signal returns.', { ms: 8000 });
+        showNotice('Visit started on device', { ms: 5000 });
       } else {
         prefetchVisitData(station);   // keep what this visit needs on the device in case signal drops
       }
@@ -765,8 +756,8 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       setPendingSubmit(false);
       setShowSubmit(false);
       showNotice(navigator.onLine
-        ? 'Visit saved — it will submit as soon as its files finish uploading.'
-        : 'Visit saved on this device — it will submit automatically when you are back online.');
+        ? 'Visit saved — will submit after files upload'
+        : 'Visit saved — will submit when back online');
       if (onLanding) onLanding(); else setActiveTab('stations');
     } finally {
       setSubmitting(false);
@@ -859,8 +850,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
       )}
 
       {/* ── Sync status ─────────────────────────────────────────────── */}
-      {/* Being offline on its own is shown by the "Working offline" bar (components/OfflineBar.jsx) */}
-      {(outbox.queued > 0 || outbox.failed > 0 || pendingSubmit) && (
+      {(isOffline || outbox.queued > 0 || outbox.failed > 0 || pendingSubmit) && (
         <div
           className="bg-warning-light text-warning text-[12px] font-medium px-5 py-2 flex items-center gap-2 shrink-0 z-50"
           style={{ borderBottom: '1px solid rgba(230,81,0,0.2)' }}
@@ -869,10 +859,12 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
             ? `${outbox.failed} item${outbox.failed !== 1 ? 's' : ''} could not be saved — open the Queue tab`
             : pendingSubmit
               ? (isOffline
-                  ? 'Visit ready — it will be submitted automatically when you are back online'
+                  ? 'Offline — visit will submit when back online'
                   : 'Submitting visit…')
               : isOffline
-                ? `${outbox.queued} item${outbox.queued !== 1 ? 's' : ''} saved on this device, will sync when you reconnect`
+                ? (outbox.queued > 0
+                    ? `Offline — ${outbox.queued} item${outbox.queued !== 1 ? 's' : ''} saved on device`
+                    : 'Offline — saving on device')
                 : outbox.syncing
                   ? `Syncing ${outbox.queued} item${outbox.queued !== 1 ? 's' : ''}…`
                   : `${outbox.queued} item${outbox.queued !== 1 ? 's' : ''} waiting to sync`}

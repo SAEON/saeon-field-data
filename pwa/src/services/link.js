@@ -60,7 +60,7 @@ export function connectionLooksWeak() {
 
 export const isLinkDown = () => down || deviceOffline();
 
-// Screens subscribe to show "Working offline" while the app is in offline mode
+// Screens subscribe to show they are offline (the Field app banner) while the app is in offline mode
 export function subscribeLink(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);

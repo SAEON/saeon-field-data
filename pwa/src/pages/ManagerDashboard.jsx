@@ -8,7 +8,7 @@ import ProfileButton from '../auth/ProfileSheet.jsx';
 import ReplaceFileButton from '../components/ReplaceFileButton.jsx';
 import { groupErrors } from '../utils/errorItems.js';
 import { waitForFile } from '../utils/waitForFile.js';
-import { CALCULATION, calculationName } from '../utils/calculation.js';
+import { calculationName } from '../utils/calculation.js';
 import { getFilesWithErrors, deleteFile, reparseFile, recalculateStation, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getIgnoredColumnMappings, restoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping } from '../services/api.js';
 import DataTab from './DataTab.jsx';
 import StationRegistry   from './StationRegistry.jsx';
@@ -204,11 +204,7 @@ export function ErrorsTab() {
                 style={{ border: '1px solid #FFCDD2', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
                 <div className="flex items-start justify-between gap-2 mb-1">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 mb-0.5">
-                      <div className="text-[13px] font-bold text-text-dark truncate">{item.station_name}</div>
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0"
-                        style={{ background: '#E3F2FD', color: '#1565C0' }}>Calculation</span>
-                    </div>
+                    <div className="text-[13px] font-bold text-text-dark truncate mb-0.5">{item.station_name}</div>
                     <div className="text-[11px] text-text-light">
                       {calculationName(item.data_family)} failed · {item.files.length} file{item.files.length !== 1 ? 's' : ''} read correctly
                     </div>
@@ -223,18 +219,13 @@ export function ErrorsTab() {
                              background: 'white', color: 'var(--color-text-dark)', border: '1px solid var(--color-border)',
                              opacity: state === 'running' ? 0.6 : 1 }}
                   >
-                    {state === 'running' ? 'Rerunning…' : '↺ Rerun calculation'}
+                    {state === 'running' ? 'Rerunning…' : '↺ Rerun'}
                   </button>
                   )}
                 </div>
-                <div className="text-[11px] font-mono text-warning leading-relaxed mt-1 p-2 rounded-lg"
-                  style={{ background: '#FFF8E1' }}>
+                <div className="text-[11px] text-text-light leading-relaxed">
                   {errorMsg.slice(0, 120)}
                   {errorMsg.length > 120 && '…'}
-                </div>
-                <div className="text-[11px] text-text-light mt-1.5 leading-relaxed">
-                  The files are fine; the calculation for this station failed. Fix the cause
-                  {CALCULATION[item.data_family] ? ` (${CALCULATION[item.data_family].hint})` : ''}, then rerun.
                 </div>
                 {state && state !== 'running' && (
                   <div className="text-[11px] text-text-dark mt-1">Rerun: still failing. {state !== errorMsg && state}</div>
@@ -293,8 +284,7 @@ export function ErrorsTab() {
                   </div>
                   )}
                 </div>
-                <div className="text-[11px] font-mono text-warning leading-relaxed mt-1 p-2 rounded-lg"
-                  style={{ background: '#FFF8E1' }}>
+                <div className="text-[11px] text-text-light leading-relaxed">
                   {errorMsg.slice(0, 120)}
                   {errorMsg.length > 120 && '…'}
                 </div>
