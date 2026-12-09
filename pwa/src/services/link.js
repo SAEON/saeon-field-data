@@ -23,7 +23,11 @@ const GOOD_MS          = 1500;        // a usable link answers the health check 
 const SLOW_MS          = 5 * 1000;    // a request slower than this makes us check the link
 const RECOVER_NEEDS    = 2;           // to switch back, the check must be quick this many times in a row…
 const RECOVER_NEEDS_WEAK = 6;         // …or for a full minute while the browser still rates the connection weak
-const RECOVER_EVERY_MS = 10 * 1000;
+// How often to check for recovery while offline: quick at first so the app comes back soon after a dip,
+// then slower so a day with no signal doesn't keep the radio and CPU busy (battery in the field)
+const RECOVER_STEPS_MS = [10 * 1000, 10 * 1000, 10 * 1000, 10 * 1000, 10 * 1000, 10 * 1000, 30 * 1000];
+const RECOVER_LONG_MS  = 60 * 1000;   // after ~10 minutes down
+const RECOVER_LONG_AFTER_MS = 10 * 60 * 1000;
 const SLOW_WINDOW_MS   = 2 * 60 * 1000;   // two slow requests this close together: the link is poor
 const WEAK_TYPES       = new Set(['slow-2g', '2g', '3g']);
 
@@ -95,7 +99,7 @@ export function noteFailure(reason = 'no_answer') {
   if (!down) { downSince = Date.now(); track('link_down', { reason }); }
   down = true;
   goodStreak = 0;
-  if (!recoverTimer) recoverTimer = setInterval(checkRecovery, RECOVER_EVERY_MS);
+  scheduleRecovery(true);
   emit();
 }
 
@@ -114,9 +118,28 @@ export function noteSlow() {
   });
 }
 
+let recoverStep = 0;
+
+// Watch for recovery with a timer that slows down the longer the app stays offline. It does not run while
+// the device reports no network at all, or while the screen is hidden: the 'online' event and coming back
+// to the app both check straight away instead.
+function scheduleRecovery(fresh = false) {
+  if (fresh) { recoverStep = 0; clearTimeout(recoverTimer); recoverTimer = null; }
+  if (!down || recoverTimer) return;
+  const long = Date.now() - downSince > RECOVER_LONG_AFTER_MS;
+  // A good check was just seen: confirm it quickly instead of waiting out the slow cadence
+  const delay = goodStreak > 0 ? RECOVER_STEPS_MS[0] : long ? RECOVER_LONG_MS : RECOVER_STEPS_MS[Math.min(recoverStep, RECOVER_STEPS_MS.length - 1)];
+  recoverStep += 1;
+  recoverTimer = setTimeout(async () => {
+    recoverTimer = null;
+    await checkRecovery();
+    scheduleRecovery();
+  }, delay);
+}
+
 async function checkRecovery() {
   if (!down) return;
-  if (deviceOffline()) { goodStreak = 0; return; }
+  if (deviceOffline() || (typeof document !== 'undefined' && document.hidden)) { goodStreak = 0; return; }
   const ms = await probeOnce();
   goodStreak = quick(ms) ? goodStreak + 1 : 0;
   if (goodStreak >= (connectionLooksWeak() ? RECOVER_NEEDS_WEAK : RECOVER_NEEDS)) restore();
@@ -128,7 +151,7 @@ function restore() {
   goodStreak = 0;
   lastSlow = 0;
   lastOk = Date.now();
-  clearInterval(recoverTimer);
+  clearTimeout(recoverTimer);
   recoverTimer = null;
   emit();
   window.dispatchEvent(new Event('fds-link-restored'));   // the sync engine, lists and session check pick it up
@@ -151,7 +174,12 @@ export async function ensureLink() {
 
 if (typeof window !== 'undefined') {
   // The device itself says the network is back: check straight away instead of waiting for the next tick
-  window.addEventListener('online', () => { emit(); if (down) checkRecovery(); });
+  window.addEventListener('online', () => { emit(); if (down) { checkRecovery(); scheduleRecovery(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !down) return;
+    checkRecovery();          // back on screen: look now rather than wait for the next tick
+    scheduleRecovery();
+  });
   window.addEventListener('offline', emit);
 
   // The browser rates the connection as poor (3G or worse, data saver): go offline at once. Only a change

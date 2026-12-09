@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { setOutboxUser, flushOutbox, subscribeOutbox, getOutboxState, onOpEvent } from '../services/outbox.js';
 import { showNotice } from '../services/notice.js';
+import { isLinkDown } from '../services/link.js';
 
 export function useSyncEngine(userId) {
   useEffect(() => {
@@ -11,6 +12,9 @@ export function useSyncEngine(userId) {
     if (!userId) return undefined;
 
     const kick = () => { flushOutbox(); };
+    // The 30 s timer does nothing while the screen is hidden or the app is offline: coming back to the app,
+    // or the connection returning, sends right away, so nothing waits longer and no battery is spent polling
+    const tick = () => { if (document.hidden || isLinkDown()) return; kick(); };
     kick();
 
     // A submitted visit finishes in the background, so say when it lands or is refused
@@ -30,7 +34,7 @@ export function useSyncEngine(userId) {
     window.addEventListener('online', onOnline);
     window.addEventListener('fds-link-restored', onOnline);   // the connection held up again after a weak spell
     document.addEventListener('visibilitychange', onVisible);
-    const interval = setInterval(kick, 30000);
+    const interval = setInterval(tick, 30000);
 
     return () => {
       stopEvents();

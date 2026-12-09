@@ -119,7 +119,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!userFields) return undefined;
     const recheck = () => { lastCheckRef.current = Date.now(); applySession({ fromExpiry: true }); };   // also lifts a reauth state once the session is valid again
-    const interval = setInterval(recheck, 5 * 60 * 1000);
+    const interval = setInterval(() => { if (!document.hidden) recheck(); }, 5 * 60 * 1000);   // a hidden screen rechecks when it comes back
     const onOnline  = () => recheck();
     const onVisible = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastCheckRef.current > 60 * 1000) recheck();
