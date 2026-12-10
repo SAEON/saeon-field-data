@@ -503,7 +503,15 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
         )}
 
         {/* ── Logger unavailable notice / Drop zone ──────────────── */}
-        {loggerUnavailable ? (
+        {loggerUnavailable === 'not_downloaded' ? (
+          <div className="rounded-xl px-4 py-5 mb-4 flex flex-col gap-1"
+            style={{ background: '#FFF8E1', border: '1.5px solid #FFD54F' }}>
+            <div className="text-[14px] font-bold" style={{ color: '#E65100' }}>No file</div>
+            <div className="text-[12px] leading-relaxed" style={{ color: '#795548' }}>
+              The logger could not be downloaded. Submit the visit without a file.
+            </div>
+          </div>
+        ) : loggerUnavailable ? (
           <div
             className="rounded-xl px-4 py-5 mb-4 flex flex-col gap-2"
             style={{ background: '#FFF8E1', border: '1.5px solid #FFD54F' }}

@@ -75,6 +75,8 @@ const FAMILY_CONFIG = {
 const READING_META = {
   dipper_depth:           { label: 'Dipper depth',          unit: 'm'  },
   dipper_time:            { label: 'Time of measurement',   unit: ''   },
+  dipper_not_taken:       { label: 'No dipper reading',     unit: ''   },
+  file_downloaded:        { label: 'File downloaded',       unit: ''   },
   water_colour:           { label: 'Water colour',          unit: ''   },
   battery_voltage:        { label: 'Battery level',         unit: '%'  },
   overall_site_condition: { label: 'Site condition',        unit: ''   },
@@ -106,7 +108,7 @@ const READING_META = {
 
 const REQUIRED_PER_FAMILY = {
   rainfall:    ['event_type', 'gauge_condition'],
-  groundwater: ['dipper_depth', 'dipper_time'],
+  groundwater: ['dipper_depth', 'dipper_time', 'dipper_not_taken'],
   met:         ['met_activities'],
 };
 

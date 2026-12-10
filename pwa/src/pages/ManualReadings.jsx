@@ -21,6 +21,13 @@ const REQUIRED_TYPES = {
 
 // Run a form's saves one by one. An offline/queued save does not stop the rest — every value
 // is either sent or queued, never dropped. Returns true if anything was queued.
+// A borehole whose dipper could not be read (logger washed away, flooded …) records the reason instead
+// of a depth, so no made-up value reaches the water-level correction. The reason then counts as the reading.
+function requiredWithNoDipper(required, saved) {
+  if (!saved.some(r => r.reading_type === 'dipper_not_taken')) return required;
+  return required.filter(t => t !== 'dipper_depth' && t !== 'dipper_time');
+}
+
 async function runSaves(saves) {
   let queued = false;
   for (const save of saves) {
@@ -448,7 +455,7 @@ function SectionDivider({ label }) {
 
 // ── Family form components ────────────────────────────────────────────────────
 
-function RainfallForm({ saved, onSave, visitId, stationId }) {
+function RainfallForm({ saved, onSave, onDelete, visitId, stationId }) {
   function ex(type) { return saved.find(r => r.reading_type === type); }
 
   function parseActs(reading) {
@@ -459,6 +466,8 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
 
   const [loggerActs, setLoggerActs] = useState(() => parseActs(ex('logger_activities')));
   const [rgActs,     setRgActs]     = useState(() => parseActs(ex('raingauge_activities')));
+  const [fileDownloaded, setFileDownloaded] = useState(ex('file_downloaded')?.value_text ?? null);
+  const isDownload = loggerActs.has('logger_download') || rgActs.has('raingauge_download');
   const [loggerSerial,      setLoggerSerial]      = useState('');
   const [loggerAsset,       setLoggerAsset]       = useState('');
   const [loggerNotes,       setLoggerNotes]        = useState(ex('logger_problem_notes')?.value_text ?? '');
@@ -583,6 +592,8 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
       saves.push(() => onSave({ reading_type: 'did_tip', value_text: didTip ? 'yes' : 'no', recorded_at: now }));
     if (siteCondition)
       saves.push(() => onSave({ reading_type: 'overall_site_condition', value_text: siteCondition, recorded_at: now }));
+    if (isDownload && fileDownloaded) saves.push(() => onSave({ reading_type: 'file_downloaded', value_text: fileDownloaded, recorded_at: now }));
+    else if (!isDownload && ex('file_downloaded')) saves.push(() => onDelete('file_downloaded'));
 
     try {
       const queued = await runSaves(saves);
@@ -598,6 +609,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
     ? (loggerActs.size > 0 || rgActs.size > 0) && !!siteCondition
     : loggerActs.size > 0 && rgActs.size > 0 && gaugeCondition.size > 0 && !!siteCondition
       && (hasRgProblem || didTip !== null);
+  const canSaveAll = canSave && (!isDownload || !!fileDownloaded);
 
   return (
     <>
@@ -925,14 +937,32 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
         </div>
       </div>
 
+      {isDownload && (
+        <div className="form-card">
+          <div className="text-[12px] font-medium text-text-dark mb-2">
+            File downloaded? <span className="text-warning text-[11px]">*</span>
+          </div>
+          <div className="flex gap-1.5">
+            {[['yes', 'Yes'], ['no', 'No']].map(([value, label]) => (
+              <button key={value}
+                data-selected={fileDownloaded === value ? 'true' : undefined}
+                onClick={() => { setFileDownloaded(fileDownloaded === value ? null : value); setSaveState('idle'); }}
+                className="note-chip">
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {saveState === 'error' && (
         <div className="text-[12px] text-error text-center mb-2">Save failed — check connection and try again.</div>
       )}
       <button
         onClick={handleSaveAll}
-        disabled={!canSave || saveState === 'saving'}
+        disabled={!canSaveAll || saveState === 'saving'}
         className="w-full h-12 rounded-xl text-[15px] font-bold border-none transition-opacity mt-1 mb-2 bg-navy text-white"
-        style={{ opacity: (!canSave || saveState === 'saving') ? 0.4 : 1 }}
+        style={{ opacity: (!canSaveAll || saveState === 'saving') ? 0.4 : 1 }}
       >
         {saveState === 'saving' ? 'Saving…' : saveState === 'queued' ? '≡ Queued' : saveState === 'error' ? 'Retry' : 'Save'}
       </button>
@@ -940,7 +970,7 @@ function RainfallForm({ saved, onSave, visitId, stationId }) {
   );
 }
 
-function BarologgerForm({ saved, onSave }) {
+function BarologgerForm({ saved, onSave, onDelete }) {
   function ex(type) { return saved.find(r => r.reading_type === type); }
 
   function parseActs(reading) {
@@ -955,6 +985,9 @@ function BarologgerForm({ saved, onSave }) {
   const [loggerActs,  setLoggerActs]  = useState(() => parseActs(ex('logger_activities')));
   const [battery,     setBattery]     = useState(ex('battery_voltage')?.value_numeric != null ? String(ex('battery_voltage').value_numeric) : '');
   const [loggerCond,  setLoggerCond]  = useState(ex('overall_site_condition')?.value_text ?? null);
+  // Asked last on a download visit: a damaged logger (water inside) may not give up its file
+  const [fileDownloaded, setFileDownloaded] = useState(ex('file_downloaded')?.value_text ?? null);
+  const isDownload = loggerActs.has('logger_download');
 
   function toggleAct(value) {
     if (locked) return;
@@ -973,6 +1006,8 @@ function BarologgerForm({ saved, onSave }) {
     saves.push(() => onSave({ reading_type: 'logger_activities', value_text: JSON.stringify([...loggerActs]), recorded_at: now }));
     if (battery) saves.push(() => onSave({ reading_type: 'battery_voltage', value_numeric: parseFloat(battery), unit: '%', recorded_at: now }));
     saves.push(() => onSave({ reading_type: 'overall_site_condition', value_text: loggerCond, recorded_at: now }));
+    if (isDownload && fileDownloaded) saves.push(() => onSave({ reading_type: 'file_downloaded', value_text: fileDownloaded, recorded_at: now }));
+    else if (!isDownload && ex('file_downloaded')) saves.push(() => onDelete('file_downloaded'));
     try {
       const queued = await runSaves(saves);
       setSaveState(queued ? 'queued' : 'saved');
@@ -981,7 +1016,7 @@ function BarologgerForm({ saved, onSave }) {
     }
   }
 
-  const canSave = !locked && loggerActs.size > 0 && !!loggerCond;
+  const canSave = !locked && loggerActs.size > 0 && !!loggerCond && (!isDownload || !!fileDownloaded);
 
   const SITE_CONDS = [
     { value: 'good',     label: 'Good' },
@@ -1038,6 +1073,25 @@ function BarologgerForm({ saved, onSave }) {
         </div>
       </div>
 
+      {isDownload && (
+        <div className="form-card">
+          <div className="text-[12px] font-medium text-text-dark mb-2">
+            File downloaded? <span className="text-warning text-[11px]">*</span>
+          </div>
+          <div className="flex gap-1.5">
+            {[['yes', 'Yes'], ['no', 'No']].map(([value, label]) => (
+              <button key={value}
+                data-selected={fileDownloaded === value ? 'true' : undefined}
+                onClick={() => { if (!locked) { setFileDownloaded(fileDownloaded === value ? null : value); setSaveState('idle'); } }}
+                disabled={locked}
+                className="note-chip">
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {saveState === 'error' && (
         <div className="form-card" style={{ borderColor: 'var(--color-error)' }}>
           <div className="text-[12px] text-error">Save failed — tap to retry.</div>
@@ -1054,7 +1108,7 @@ function BarologgerForm({ saved, onSave }) {
   );
 }
 
-function GroundwaterForm({ saved, onSave, stationId }) {
+function GroundwaterForm({ saved, onSave, onDelete, stationId }) {
   function ex(type) { return saved.find(r => r.reading_type === type); }
 
   const [stationCasingHt, setStationCasingHt] = useState(null);
@@ -1072,8 +1126,8 @@ function GroundwaterForm({ saved, onSave, stationId }) {
   }
 
   const isAlreadySaved = !!(
-    ex('logger_activities') && ex('dipper_depth') &&
-    ex('dipper_time') && ex('overall_site_condition')
+    ex('logger_activities') && ((ex('dipper_depth') && ex('dipper_time')) || ex('dipper_not_taken')) &&
+    ex('overall_site_condition')
   );
   const [saveState,    setSaveState]    = useState(isAlreadySaved ? 'saved' : 'idle');
   const locked = saveState === 'saved';
@@ -1082,6 +1136,11 @@ function GroundwaterForm({ saved, onSave, stationId }) {
   const [maintChecks,  setMaintChecks]  = useState(() => parseActs(ex('logger_maintenance_checks')));
   const [dipperDepth,  setDipperDepth]  = useState(ex('dipper_depth')?.value_numeric != null ? String(ex('dipper_depth').value_numeric) : '');
   const [dipperTime,   setDipperTime]   = useState(ex('dipper_time')?.value_text ?? '');
+  const [noDipper,     setNoDipper]     = useState(!!ex('dipper_not_taken'));
+  const [noDipperWhy,  setNoDipperWhy]  = useState(ex('dipper_not_taken')?.value_text ?? '');
+  // Asked last on a download visit: a damaged logger (water inside) may not give up its file
+  const [fileDownloaded, setFileDownloaded] = useState(ex('file_downloaded')?.value_text ?? null);
+  const isDownload = loggerActs.has('logger_download');
   const [casingVerify, setCasingVerify] = useState(ex('casing_ht_verification')?.value_numeric != null ? String(ex('casing_ht_verification').value_numeric) : '');
   const [waterColour,  setWaterColour]  = useState(ex('water_colour')?.value_text ?? null);
   const [battery,      setBattery]      = useState(ex('battery_voltage')?.value_numeric != null ? String(ex('battery_voltage').value_numeric) : '');
@@ -1116,9 +1175,14 @@ function GroundwaterForm({ saved, onSave, stationId }) {
     saves.push(() => onSave({ reading_type: 'logger_activities', value_text: JSON.stringify([...loggerActs]), recorded_at: now }));
     if (hasMaintenance && maintChecks.size > 0)
       saves.push(() => onSave({ reading_type: 'logger_maintenance_checks', value_text: JSON.stringify([...maintChecks]), recorded_at: now }));
-    if (dipperDepth !== '' && dipperTime) {   // optional in a maintenance visit
+    if (noDipper) {
+      saves.push(() => onSave({ reading_type: 'dipper_not_taken', value_text: noDipperWhy.trim(), recorded_at: now }));
+      if (ex('dipper_depth')) saves.push(() => onDelete('dipper_depth'));
+      if (ex('dipper_time'))  saves.push(() => onDelete('dipper_time'));
+    } else if (dipperDepth !== '' && dipperTime) {   // optional in a maintenance visit
       saves.push(() => onSave({ reading_type: 'dipper_depth', value_numeric: parseFloat(dipperDepth), unit: 'm', recorded_at: now }));
       saves.push(() => onSave({ reading_type: 'dipper_time', value_text: dipperTime, recorded_at: now }));
+      if (ex('dipper_not_taken')) saves.push(() => onDelete('dipper_not_taken'));
     }
     if (casingVerify)
       saves.push(() => onSave({ reading_type: 'casing_ht_verification', value_numeric: parseFloat(casingVerify), unit: 'm', recorded_at: now }));
@@ -1127,6 +1191,8 @@ function GroundwaterForm({ saved, onSave, stationId }) {
     if (battery)
       saves.push(() => onSave({ reading_type: 'battery_voltage', value_numeric: parseFloat(battery), unit: '%', recorded_at: now }));
     saves.push(() => onSave({ reading_type: 'overall_site_condition', value_text: siteCond, recorded_at: now }));
+    if (isDownload && fileDownloaded) saves.push(() => onSave({ reading_type: 'file_downloaded', value_text: fileDownloaded, recorded_at: now }));
+    else if (!isDownload && ex('file_downloaded')) saves.push(() => onDelete('file_downloaded'));
 
     try {
       const queued = await runSaves(saves);
@@ -1138,7 +1204,8 @@ function GroundwaterForm({ saved, onSave, stationId }) {
 
   // The dipper reading goes with a download; other purposes need only the work done and the site condition
   const canSave = !locked && loggerActs.size > 0 && !!siteCond
-    && (!isRoutine([...loggerActs]) || (!!dipperDepth && !!dipperTime));
+    && (!isRoutine([...loggerActs]) || (noDipper ? !!noDipperWhy.trim() : (!!dipperDepth && !!dipperTime)))
+    && (!isDownload || !!fileDownloaded);
 
   const WATER_COLOURS = [
     { value: 'clear',  label: 'Clear' },
@@ -1196,27 +1263,44 @@ function GroundwaterForm({ saved, onSave, stationId }) {
       <SectionDivider label="Dipper reading" />
 
       <div className="form-card">
-        <div className="flex gap-3 flex-wrap">
+        <button
+          data-selected={noDipper ? 'true' : undefined}
+          onClick={() => { if (!locked) { setNoDipper(v => !v); setSaveState('idle'); } }}
+          disabled={locked}
+          className="note-chip mb-2.5"
+        >No dipper reading</button>
+        {noDipper ? (
           <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-text-light font-medium">Depth <span className="text-warning">*</span></span>
-            <div className="relative" style={{ display: 'inline-block' }}>
-              <input type="number" step="0.001" placeholder="0.000"
-                value={dipperDepth} onChange={e => { setDipperDepth(e.target.value); setSaveState('idle'); }}
+            <span className="text-[11px] text-text-light font-medium">Reason <span className="text-warning">*</span></span>
+            <textarea rows={2} value={noDipperWhy} disabled={locked}
+              onChange={e => { setNoDipperWhy(e.target.value); setSaveState('idle'); }}
+              placeholder="e.g. Logger washed away, borehole flooded"
+              className={`field-input ${noDipperWhy.trim() ? 'field-input--active' : ''}`}
+              style={{ height: 'auto', padding: 8 }} />
+          </div>
+        ) : (
+          <div className="flex gap-3 flex-wrap">
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] text-text-light font-medium">Depth <span className="text-warning">*</span></span>
+              <div className="relative" style={{ display: 'inline-block' }}>
+                <input type="number" step="0.001" placeholder="0.000"
+                  value={dipperDepth} onChange={e => { setDipperDepth(e.target.value); setSaveState('idle'); }}
+                  disabled={locked}
+                  className={`field-input ${dipperDepth ? 'field-input--active' : ''}`}
+                  style={{ height: 36, width: 110, paddingRight: 28 }} />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">m</span>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] text-text-light font-medium">Read time <span className="text-warning">*</span></span>
+              <input type="time"
+                value={dipperTime} onChange={e => { setDipperTime(e.target.value); setSaveState('idle'); }}
                 disabled={locked}
-                className={`field-input ${dipperDepth ? 'field-input--active' : ''}`}
-                style={{ height: 36, width: 110, paddingRight: 28 }} />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-text-light pointer-events-none">m</span>
+                className={`field-input ${dipperTime ? 'field-input--active' : ''}`}
+                style={{ height: 36 }} />
             </div>
           </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-text-light font-medium">Read time <span className="text-warning">*</span></span>
-            <input type="time"
-              value={dipperTime} onChange={e => { setDipperTime(e.target.value); setSaveState('idle'); }}
-              disabled={locked}
-              className={`field-input ${dipperTime ? 'field-input--active' : ''}`}
-              style={{ height: 36 }} />
-          </div>
-        </div>
+        )}
       </div>
 
       <div className="form-card">
@@ -1288,6 +1372,25 @@ function GroundwaterForm({ saved, onSave, stationId }) {
           ))}
         </div>
       </div>
+
+      {isDownload && (
+        <div className="form-card">
+          <div className="text-[12px] font-medium text-text-dark mb-2">
+            File downloaded? <span className="text-warning text-[11px]">*</span>
+          </div>
+          <div className="flex gap-1.5">
+            {[['yes', 'Yes'], ['no', 'No']].map(([value, label]) => (
+              <button key={value}
+                data-selected={fileDownloaded === value ? 'true' : undefined}
+                onClick={() => { if (!locked) { setFileDownloaded(fileDownloaded === value ? null : value); setSaveState('idle'); } }}
+                disabled={locked}
+                className="note-chip">
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {saveState === 'error' && (
         <div className="form-card" style={{ borderColor: 'var(--color-error)' }}>
@@ -2634,13 +2737,17 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
         } catch {}
       }
     }
+    // The technician said the file could not be downloaded (damaged logger): no file, and no upload offered
+    if (!isUnavailable && saved.some(r => r.reading_type === 'file_downloaded' && r.value_text === 'no')) {
+      isUnavailable = 'not_downloaded';
+    }
     onLoggerUnavailable?.(isUnavailable);
 
     if (calledDone.current) return;
     const familyKey = dataFamily === 'groundwater'
       ? (isBarologger ? 'groundwater_baro' : 'groundwater_level')
       : dataFamily;
-    const required = REQUIRED_TYPES[familyKey] || [];
+    const required = requiredWithNoDipper(REQUIRED_TYPES[familyKey] || [], saved);
     if (required.length === 0) return;
     const readingsDone = readingsComplete({ saved, required, routine: isRoutine(purposesFromReadings(saved)) });
     const calibDone   = dataFamily !== 'met' || !metActs.has('calibration_check') || calibrationAllSaved;
@@ -2667,7 +2774,7 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
   useEffect(() => {
     if (!loaded || !onMissingChange) return;
     const familyKey = dataFamily === 'groundwater' ? (isBarologger ? 'groundwater_baro' : 'groundwater_level') : dataFamily;
-    const required = REQUIRED_TYPES[familyKey] || [];
+    const required = requiredWithNoDipper(REQUIRED_TYPES[familyKey] || [], saved);
     if (required.length === 0) { onMissingChange([]); return; }
     const missing = missingReadings({ saved, required, routine: isRoutine(purposesFromReadings(saved)) })
       .map(t => (t === 'activity' ? 'What was done' : readingLabel(t)));
@@ -2744,9 +2851,9 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
         )}
 
         <div>
-          {dataFamily === 'rainfall'    && <RainfallForm    saved={saved} onSave={handleSave} visitId={visitId} stationId={stationId} />}
-          {dataFamily === 'groundwater' && isBarologger  && <BarologgerForm  saved={saved} onSave={handleSave} />}
-          {dataFamily === 'groundwater' && !isBarologger && <GroundwaterForm saved={saved} onSave={handleSave} stationId={stationId} />}
+          {dataFamily === 'rainfall'    && <RainfallForm    saved={saved} onSave={handleSave} onDelete={handleDelete} visitId={visitId} stationId={stationId} />}
+          {dataFamily === 'groundwater' && isBarologger  && <BarologgerForm  saved={saved} onSave={handleSave} onDelete={handleDelete} />}
+          {dataFamily === 'groundwater' && !isBarologger && <GroundwaterForm saved={saved} onSave={handleSave} onDelete={handleDelete} stationId={stationId} />}
           {dataFamily === 'met'         && (
             <MetForm
               saved={saved}

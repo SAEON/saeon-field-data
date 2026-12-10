@@ -4,6 +4,8 @@ import { parseMaintType, maintFieldLabel } from './sensorMaintenance.js';
 const READING_META = {
   dipper_depth:           { label: 'Dipper depth',          unit: 'm'  },
   dipper_time:            { label: 'Time of measurement',   unit: ''   },
+  dipper_not_taken:       { label: 'No dipper reading',     unit: ''   },
+  file_downloaded:        { label: 'File downloaded',       unit: ''   },
   water_colour:           { label: 'Water colour',          unit: ''   },
   battery_voltage:        { label: 'Battery level',         unit: '%'  },
   overall_site_condition: { label: 'Site condition',        unit: ''   },

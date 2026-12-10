@@ -434,7 +434,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
     setFormState(draft.formState || null);
     setReadingsDone(!!draft.progress?.readingsDone);
     setDetailsAllDone(!!draft.progress?.detailsAllDone);
-    setLoggerUnavailable(!!draft.progress?.loggerUnavailable);
+    setLoggerUnavailable(draft.progress?.loggerUnavailable || false);   // true, or 'not_downloaded'
     if (draft.progress?.visitSection) setVisitSection(draft.progress.visitSection);
     setPendingSubmit(!!draft.pendingSubmit);
     if (isLocalVisit(draft.visitId)) {
