@@ -145,10 +145,11 @@ export function getMyVisitCount(family = null) {
   return cachedGet(`visits:count:${family || 'all'}`, async () => (await request(`/api/visits/count${qs}`)).count);
 }
 
-export function getVisits({ status, technician_id, station_id, q, before, limit, family, attention } = {}) {
+export function getVisits({ status, technician_id, person_id, station_id, q, before, limit, family, attention } = {}) {
   const params = new URLSearchParams();
   if (status)       params.set('status', status);
   if (technician_id) params.set('technician_id', technician_id);
+  if (person_id)    params.set('person_id', person_id);
   if (station_id)   params.set('station_id', station_id);
   if (q)            params.set('q', q);
   if (before)       params.set('before', before);

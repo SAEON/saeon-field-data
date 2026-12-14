@@ -67,7 +67,7 @@ function ConfirmDeleteSheet({ file, onClose, onDeleted }) {
           <strong>{file.original_name}</strong>
         </div>
         <div className="text-[11px] text-text-light mb-4">
-          Station: {file.station_name} · Uploaded by {file.technician_name}
+          Station: {file.station_name} · Uploaded by {file.uploaded_by_name || file.technician_name}
         </div>
         <div className="px-3 py-2 rounded-xl mb-4"
           style={{ background: '#FFF3E0', border: '1px solid #FFE0B2' }}>
@@ -248,7 +248,7 @@ export function ErrorsTab() {
                       </span>
                     </div>
                     <div className="text-[11px] text-text-light">
-                      {file.station_name} · {file.technician_name}
+                      {file.station_name} · Uploaded by {file.uploaded_by_name || file.technician_name}
                     </div>
                     <div className="text-[11px] text-text-light">{formatDateTime(file.uploaded_at)}</div>
                   </div>

@@ -56,6 +56,9 @@ app.use(require('./middleware/error'));
 app.listen(PORT, () => {
   log.info('API started', { port: PORT, db: process.env.DB_NAME, node: process.version });
 
+  // Copy submitted visits' files to GAIA in the background (off unless GAIA_ROOT is set)
+  require('./services/gaiaSync').start();
+
   // On startup: resume any files left in 'pending' state (e.g. process killed mid-parse)
   const db            = require('./db/queries');
   const { parseInBackground } = require('./routes/files');

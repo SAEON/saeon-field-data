@@ -328,12 +328,15 @@ async function getMyVisitSummary(technicianId) {
   };
 }
 
-async function getAllVisits({ stationId, status, technicianId, stationQuery, before, family, needsAttention, limit = 100 } = {}) {
+async function getAllVisits({ stationId, status, technicianId, personId, stationQuery, before, family, needsAttention, limit = 100 } = {}) {
   const params = [];
   const clauses = [];
   if (stationId)    { params.push(stationId);    clauses.push(`fv.station_id = $${params.length}`); }
   if (status)       { params.push(status);       clauses.push(`fv.status = $${params.length}`); }
   if (technicianId) { params.push(technicianId); clauses.push(`fv.technician_id = $${params.length}`); }
+  // The visit's technician, or someone who uploaded a file to it
+  if (personId)     { params.push(personId);     clauses.push(`(fv.technician_id = $${params.length} OR EXISTS (
+     SELECT 1 FROM uploaded_files ufp WHERE ufp.visit_id = fv.id AND ufp.uploaded_by = $${params.length}))`); }
   if (stationQuery) { params.push(`%${stationQuery.replace(/[\\%_]/g, '\\$&')}%`); clauses.push(`s.display_name ILIKE $${params.length}`); }
   if (before)       { params.push(before);       clauses.push(`fv.visited_at < $${params.length}`); }
   if (family)       { params.push(family);       clauses.push(`s.data_family = $${params.length}`); }
@@ -427,13 +430,15 @@ async function updateVisitFollowupNote(noteId, note, editorId) {
 
 async function getVisitFiles(visitId) {
   const result = await pool.query(
-    `SELECT id, original_name, file_format, parse_status, parse_error,
-            date_range_start, date_range_end, record_count,
-            has_gap, gap_days, has_overlap, overlap_days, stream_name, uploaded_at,
-            rainfall_status, rainfall_error, has_unmapped_columns
-     FROM   uploaded_files
-     WHERE  visit_id = $1
-     ORDER  BY uploaded_at`,
+    `SELECT uf.id, uf.original_name, uf.file_format, uf.parse_status, uf.parse_error,
+            uf.date_range_start, uf.date_range_end, uf.record_count,
+            uf.has_gap, uf.gap_days, uf.has_overlap, uf.overlap_days, uf.stream_name, uf.uploaded_at,
+            uf.rainfall_status, uf.rainfall_error, uf.has_unmapped_columns,
+            uf.uploaded_by, ub.full_name AS uploaded_by_name
+     FROM   uploaded_files uf
+     LEFT JOIN users ub ON ub.id = uf.uploaded_by
+     WHERE  uf.visit_id = $1
+     ORDER  BY uf.uploaded_at`,
     [visitId]
   );
   return result.rows;
@@ -483,13 +488,13 @@ async function getFileByHashAndVisit(fileHash, visitId) {
   return result.rows[0] || null;
 }
 
-async function createUploadedFile({ visitId, originalName, fileHash, fileSizeBytes, storagePath, fileFormat }) {
+async function createUploadedFile({ visitId, originalName, fileHash, fileSizeBytes, storagePath, fileFormat, uploadedBy = null }) {
   const result = await pool.query(
     `INSERT INTO uploaded_files
-       (visit_id, original_name, file_hash, file_size_bytes, storage_path, file_format)
-     VALUES ($1, $2, $3, $4, $5, $6)
+       (visit_id, original_name, file_hash, file_size_bytes, storage_path, file_format, uploaded_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
-    [visitId, originalName, fileHash, fileSizeBytes, storagePath, fileFormat]
+    [visitId, originalName, fileHash, fileSizeBytes, storagePath, fileFormat, uploadedBy]
   );
   return result.rows[0];
 }
@@ -1429,11 +1434,13 @@ async function getFilesWithParseErrors({ technicianId } = {}) {
             s.data_family,
             u.full_name    AS technician_name,
             fv.technician_id,
+            ub.full_name   AS uploaded_by_name,
             CASE WHEN uf.parse_status = 'error' THEN 'parse' ELSE 'calculation' END AS error_type
      FROM   uploaded_files uf
      JOIN   field_visits fv ON fv.id = uf.visit_id
      JOIN   stations     s  ON s.id  = fv.station_id
      JOIN   users        u  ON u.id  = fv.technician_id
+     LEFT JOIN users     ub ON ub.id = uf.uploaded_by
      ${where}
      ORDER  BY uf.uploaded_at DESC`,
     params

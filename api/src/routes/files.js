@@ -10,6 +10,7 @@ router.use(requireAuth);
 const path    = require('path');
 const db      = require('../db/queries');
 const { reprocessStation, unlinkIfUnused } = require('../services/stationFiles');
+const gaiaSync = require('../services/gaiaSync');
 
 // Multer — store in memory so we can hash before writing to disk
 const upload = multer({ storage: multer.memoryStorage() });
@@ -329,6 +330,7 @@ router.post('/:id/files', upload.single('file'), async (req, res, next) => {
       fileSizeBytes: req.file.size,
       storagePath,
       fileFormat,
+      uploadedBy:    req.user.id,
     });
 
     log.info('[upload] File accepted', {
@@ -344,6 +346,7 @@ router.post('/:id/files', upload.single('file'), async (req, res, next) => {
 
     // Kick off background parse (does not block response)
     setImmediate(() => parseInBackground(fileRecord, visitId));
+    gaiaSync.kick();   // copied to GAIA only once the visit is submitted
   } catch (err) {
     next(err);
   }
@@ -388,6 +391,8 @@ router.post('/:id/delete', requireRole('technician'), async (req, res, next) => 
       return res.status(403).json({ error: NOT_YOURS });
     }
 
+    // A copy already in GAIA is kept there under _superseded/
+    await gaiaSync.recordSuperseded(fileRecord, 'removed', { userId: req.user.id });
     // CASCADE on file_id FK removes raw_measurements automatically
     await db.deleteUploadedFile(fileRecord.id);
     await unlinkIfUnused(fileRecord.storage_path);
@@ -450,8 +455,11 @@ router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
       fileSizeBytes: req.file.size,
       storagePath,
       fileFormat,
+      uploadedBy:    req.user.id,
     });
 
+    // A copy of the old file already in GAIA moves to _superseded/; the new one continues its name
+    await gaiaSync.recordSuperseded(oldFile, 'replaced', { replacedById: newFile.id, userId: req.user.id });
     // CASCADE on file_id FK removes the old file's raw_measurements
     await db.deleteUploadedFile(oldFile.id);
     await unlinkIfUnused(oldFile.storage_path);
@@ -470,6 +478,7 @@ router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
     res.status(201).json(newFile);
 
     setImmediate(() => parseInBackground(newFile, newFile.visit_id, { reprocessOnFailure: true }));
+    gaiaSync.kick();
   } catch (err) {
     next(err);
   }

@@ -748,6 +748,7 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
                             {f.record_count != null && ` · ${Number(f.record_count).toLocaleString()} records`}
                           </div>
                         )}
+                        {f.uploaded_by_name && <div className="text-[11px] text-text-light mt-0.5">Uploaded by {f.uploaded_by_name}</div>}
                         {f.parse_error && <div className="text-[11px] text-text-dark mt-0.5">⚠ {f.parse_error}</div>}
                         {f.rainfall_status && f.rainfall_status !== 'done' && (
                           <div className="text-[11px] text-text-light mt-0.5">
@@ -944,7 +945,7 @@ export default function HistoryTab({ defaultScope = 'mine', onGoToColumns, initi
     if (scope === 'all') {
       if (statusFilter === 'attention') params.attention = true;
       else if (statusFilter !== 'all') params.status = statusFilter;
-      if (techFilter) params.technician_id = techFilter;
+      if (techFilter) params.person_id = techFilter;   // their visits, and visits they uploaded files to
     } else {
       params.status = 'submitted';
       params.technician_id = user?.id;

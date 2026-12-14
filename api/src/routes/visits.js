@@ -6,6 +6,7 @@ const db      = require('../db/queries');
 const { requireAuth, requireRole, ROLE_HIERARCHY } = require('../middleware/auth');
 const { log } = require('../middleware/logger');
 const { reprocessStation, unlinkIfUnused, calculateInBackground } = require('../services/stationFiles');
+const gaiaSync = require('../services/gaiaSync');
 
 router.use(requireAuth);
 
@@ -59,8 +60,10 @@ router.get('/', async (req, res, next) => {
     } else if (req.query.technician_id) {
       technicianId = parseInt(req.query.technician_id, 10);  // leads/managers: opt-in filter
     }
+    // Leads/managers: visits a person worked on as technician or uploaded files to
+    const personId = isPriv && req.query.person_id ? parseInt(req.query.person_id, 10) : undefined;
 
-    const visits = await db.getAllVisits({ stationId, status, technicianId, stationQuery, before, family, needsAttention, limit });
+    const visits = await db.getAllVisits({ stationId, status, technicianId, personId, stationQuery, before, family, needsAttention, limit });
     res.json(visits);
   } catch (err) {
     next(err);
@@ -197,6 +200,8 @@ router.post('/:id/status', async (req, res, next) => {
         detail: { from: existing.status, to: status } });
     }
 
+    if (SUBMITTED.includes(status)) gaiaSync.kick();   // copy the visit's files to GAIA
+
     // When a rainfall visit is submitted, rerun the rainfall calculation (its visit windows changed), recording the outcome
     if (status === 'submitted') {
       const station = await db.getStationById(visit.station_id);
@@ -265,6 +270,7 @@ router.post('/:id/abandon', async (req, res, next) => {
     if (visit.status !== 'draft') return res.status(409).json({ error: 'Only draft visits can be abandoned' });
     if (visit.technician_id !== req.user.id) return res.status(403).json({ error: 'You can only abandon your own draft visits' });
 
+    await gaiaSync.recordSupersededForVisit(id, req.user.id);   // only if it reached GAIA (submitted, then reopened)
     const files = await db.deleteDraftVisit(id);
 
     // Remove stored copies no other upload shares (best-effort — DB already cleaned up)
