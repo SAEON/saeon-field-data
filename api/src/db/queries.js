@@ -1111,10 +1111,11 @@ async function getRainfallData(stationId, from, to, resolution = 'daily') {
   const truncMap = {
     '10min':    `DATE_TRUNC('hour', period_start) + INTERVAL '10 minutes' * FLOOR(EXTRACT(MINUTE FROM period_start) / 10)`,
     hourly:     `DATE_TRUNC('hour',  period_start)`,
-    daily:      `DATE_TRUNC('day',   period_start)`,
-    saws_daily: `DATE_TRUNC('day',   period_start - INTERVAL '8 hours') + INTERVAL '8 hours'`,
-    monthly:    `DATE_TRUNC('month', period_start)`,
-    yearly:     `DATE_TRUNC('year',  period_start)`,
+    // Days, months and years start at SA midnight, whatever the database server's time zone
+    daily:      `DATE_TRUNC('day',   period_start, 'Africa/Johannesburg')`,
+    saws_daily: `DATE_TRUNC('day',   period_start - INTERVAL '8 hours', 'Africa/Johannesburg') + INTERVAL '8 hours'`,
+    monthly:    `DATE_TRUNC('month', period_start, 'Africa/Johannesburg')`,
+    yearly:     `DATE_TRUNC('year',  period_start, 'Africa/Johannesburg')`,
   };
   if (!truncMap[resolution]) throw new Error(`Invalid resolution: ${resolution}`);
   const trunc = truncMap[resolution];
@@ -2073,7 +2074,7 @@ async function getMetData(stationId, { from, to, phenomena, resolution }) {
     return result.rows;
   }
   const result = await pool.query(`
-    SELECT date_trunc($5, rm.measured_at) AS period,
+    SELECT date_trunc($5, rm.measured_at, 'Africa/Johannesburg') AS period,   -- SA days, whatever the server's time zone
            p.name                          AS phenomenon,
            CASE WHEN p.name = 'rain_tot'
                 THEN SUM(rm.value_numeric)

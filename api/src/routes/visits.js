@@ -140,8 +140,8 @@ router.post('/:id/followup-notes', async (req, res, next) => {
   }
 });
 
-// PATCH /api/visits/:id/followup-notes/:noteId — edit a follow-up note (its author only)
-router.patch('/:id/followup-notes/:noteId', async (req, res, next) => {
+// POST /api/visits/:id/followup-notes/:noteId — edit a follow-up note (its author only)
+router.post('/:id/followup-notes/:noteId', async (req, res, next) => {
   try {
     const id     = parseInt(req.params.id, 10);
     const noteId = parseInt(req.params.noteId, 10);

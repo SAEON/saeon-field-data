@@ -58,7 +58,7 @@ export default function GroundwaterDataTable({ stationId }) {
     debounceRef.current = setTimeout(() => {
       setFetching(true);
       setFetchErr(null);
-      getStationGroundwater(stationId, { from, to: to ? `${to}T23:59:59` : to })
+      getStationGroundwater(stationId, { from: from ? `${from}T00:00:00+02:00` : from, to: to ? `${to}T23:59:59+02:00` : to })   // SA day boundaries
         .then(r => { setData(r.data || []); setMode(r.mode || 'level'); setPage(1); setOutlierOnly(false); })
         .catch(e => setFetchErr(e.message || 'Failed to load'))
         .finally(() => setFetching(false));

@@ -1786,6 +1786,7 @@ function MetSensorConfirmationSection({ stationId, visitId, saved, locked, onSav
         setRowError(sensor.id, 'No signal — nothing was changed. Your entries are kept; tap Save change when you have coverage.');
       } else {
         setState(sensor.id, 'error');
+        setRowError(sensor.id, err.message || null);   // the server's reason, e.g. "already retired"
       }
       return;
     }
@@ -1989,7 +1990,7 @@ function MetSensorConfirmationSection({ stationId, visitId, saved, locked, onSav
                     {state === 'saving' ? 'Saving…' : 'Save change'}
                   </button>
                 </div>
-                {state === 'error' && (
+                {state === 'error' && !rowErr[sensor.id] && (
                   <div className="text-[11px] text-error mt-1">Save failed — tap to retry</div>
                 )}
               </div>

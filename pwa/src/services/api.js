@@ -62,6 +62,8 @@ async function request(path, options = {}) {
       // The API answers errors as {"error": "..."}: use that sentence as the message
       let message = body;
       try { const parsed = JSON.parse(body); if (typeof parsed?.error === 'string') message = parsed.error; } catch { /* plain text */ }
+      // An HTML page is not from FDS (e.g. the network firewall): never show its markup
+      if (/^\s*</.test(message)) message = /firewall/i.test(message) ? 'Blocked by the network firewall. Please tell the FDS admin.' : `Request failed (${res.status}). Please try again.`;
       const httpErr = new Error(message || `HTTP ${res.status}`);
       httpErr.status = res.status;
       throw httpErr;
@@ -186,7 +188,7 @@ export function addVisitFollowupNote(visitId, note) {
 
 export function updateVisitFollowupNote(visitId, noteId, note) {
   return request(`/api/visits/${visitId}/followup-notes/${noteId}`, {
-    method: 'PATCH',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ note }),
   });
@@ -445,8 +447,8 @@ export function getStationMetData(stationId, { from, to, category = 'temperature
 // effectiveTo (optional, 'YYYY-MM-DD'): when the sensor came off. Omitted: retired now.
 export function decommissionSensor(stationId, sensorId, effectiveTo = null) {
   return request(`/api/stations/${stationId}/sensors/${sensorId}/decommission`, effectiveTo
-    ? { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ effective_to: effectiveTo }) }
-    : { method: 'PATCH' });
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ effective_to: effectiveTo }) }
+    : { method: 'POST' });
 }
 
 export function assignSensor(stationId, data) {
@@ -548,7 +550,7 @@ export function createPhenomenon(data) {
 
 export function updatePhenomenon(id, data) {
   return request(`/api/phenomena/${id}`, {
-    method: 'PATCH',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
@@ -587,7 +589,7 @@ export function getActiveMappings() {
 
 export function updateColumnMappingNodes(id, nodes) {
   return request(`/api/column-mappings/${id}/nodes`, {
-    method: 'PATCH',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(nodes),
   });
@@ -595,7 +597,7 @@ export function updateColumnMappingNodes(id, nodes) {
 
 export function reassignColumnMapping(id, phenomenonId) {
   return request(`/api/column-mappings/${id}/reassign`, {
-    method: 'PATCH',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ phenomenon_id: phenomenonId }),
   });

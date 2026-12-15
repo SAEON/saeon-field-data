@@ -176,7 +176,7 @@ router.post('/stations/:id/sensors', async (req, res, next) => {
 
 // Body (optional): { effective_to: 'YYYY-MM-DD' } — the date the sensor came off. Without it the sensor is
 // retired now (a field visit). With it, past changes can be recorded when setting up a station's history.
-router.patch('/stations/:id/sensors/:sensorId/decommission', async (req, res, next) => {
+router.post('/stations/:id/sensors/:sensorId/decommission', async (req, res, next) => {
   try {
     const stationId = parseInt(req.params.id, 10);
     const sensorId  = parseInt(req.params.sensorId, 10);
@@ -372,8 +372,9 @@ router.get('/phenomena', async (req, res, next) => {
 
 router.post('/phenomena', async (req, res, next) => {
   try {
-    if (!['data_manager', 'technician_lead'].includes(req.user?.roles?.[0]))
-      return res.status(403).json({ error: 'Forbidden' });
+    // Only admin data managers add phenomena, so the standard list stays controlled
+    if (!isAdminDM(req.user))
+      return res.status(403).json({ error: 'Only an admin data manager can add phenomena' });
     const { name, display_name, data_family, unit, measure, var_type, phen_type } = req.body;
     if (!name || !display_name || !data_family || !unit || !measure || !var_type)
       return res.status(400).json({ error: 'name, display_name, data_family, unit, measure, var_type are required' });
@@ -397,8 +398,11 @@ router.post('/phenomena', async (req, res, next) => {
   }
 });
 
-router.patch('/phenomena/:id', requireRole('data_manager'), async (req, res, next) => {
+router.post('/phenomena/:id', async (req, res, next) => {
   try {
+    // Only admin data managers edit phenomena, so the standard list stays controlled
+    if (!isAdminDM(req.user))
+      return res.status(403).json({ error: 'Only an admin data manager can edit phenomena' });
     const id = parseInt(req.params.id, 10);
     const { display_name, phen_type, data_family, unit, measure, var_type } = req.body;
     if (!display_name || !data_family || !unit || !measure || !var_type)
@@ -503,7 +507,7 @@ router.post('/column-mappings/:id/ignore', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.patch('/column-mappings/:id/reassign', requireRole('data_manager'), async (req, res, next) => {
+router.post('/column-mappings/:id/reassign', requireRole('data_manager'), async (req, res, next) => {
   try {
     const id = parseInt(req.params.id, 10);
     const { phenomenon_id } = req.body;
@@ -545,7 +549,7 @@ router.get('/column-mappings/active', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.patch('/column-mappings/:id/nodes', async (req, res, next) => {
+router.post('/column-mappings/:id/nodes', async (req, res, next) => {
   try {
     const id   = parseInt(req.params.id, 10);
     const { arid = false, efteon = false, fynbos = false, gfw = false, ndlovu = false } = req.body;

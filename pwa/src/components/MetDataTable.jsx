@@ -135,7 +135,8 @@ export default function MetDataTable({ stationId }) {
       setFetching(true);
       setFetchErr(null);
       getStationMetData(stationId, {
-        from, to: to ? `${to}T23:59:59` : to, category, resolution,
+        // SA day boundaries (+02:00), so a UTC database does not shift them by 2 hours
+        from: from ? `${from}T00:00:00+02:00` : from, to: to ? `${to}T23:59:59+02:00` : to, category, resolution,
       })
         .then(rows => { setData(pivotRows(rows)); setPage(1); })
         .catch(e => setFetchErr(e.message || 'Failed to load'))

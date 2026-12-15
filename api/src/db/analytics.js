@@ -60,7 +60,7 @@ function getUsers(days) {
 
 async function getVisits(days) {
   const [per_day, by_status, by_station, by_family, not_visited] = await Promise.all([
-    rows(`SELECT date_trunc('day', visited_at)::date AS day,
+    rows(`SELECT (visited_at AT TIME ZONE 'Africa/Johannesburg')::date AS day,   -- SA calendar day, not the server time zone
                  COUNT(*)::int AS started,
                  COUNT(*) FILTER (WHERE status IN ('submitted','approved','flagged'))::int AS submitted
           FROM field_visits WHERE status <> 'draft' AND visited_at >= ${since()} GROUP BY 1 ORDER BY 1`, [days]),
@@ -88,7 +88,7 @@ async function getFiles(days) {
                  COUNT(*) FILTER (WHERE parse_status = 'error')::int AS errors,
                  COALESCE(SUM(file_size_bytes), 0)::bigint AS bytes
           FROM uploaded_files WHERE uploaded_at >= ${since()} GROUP BY 1 ORDER BY files DESC`, [days]),
-    rows(`SELECT date_trunc('day', uploaded_at)::date AS day, COUNT(*)::int AS files,
+    rows(`SELECT (uploaded_at AT TIME ZONE 'Africa/Johannesburg')::date AS day, COUNT(*)::int AS files,
                  COUNT(*) FILTER (WHERE parse_status = 'error')::int AS errors
           FROM uploaded_files WHERE uploaded_at >= ${since()} GROUP BY 1 ORDER BY 1`, [days]),
     rows(`SELECT uf.id, uf.original_name, uf.file_format, uf.parse_error, uf.rainfall_error, uf.uploaded_at,
@@ -108,7 +108,7 @@ async function getFiles(days) {
 
 async function getSignIns(days) {
   const [per_day, per_user] = await Promise.all([
-    rows(`SELECT date_trunc('day', seen_at)::date AS day, COUNT(*)::int AS sign_ins,
+    rows(`SELECT (seen_at AT TIME ZONE 'Africa/Johannesburg')::date AS day, COUNT(*)::int AS sign_ins,
                  COUNT(DISTINCT user_id)::int AS users
           FROM login_events WHERE seen_at >= ${since()} GROUP BY 1 ORDER BY 1`, [days]),
     rows(`SELECT u.id, u.full_name, u.department, COUNT(*)::int AS sign_ins, MAX(le.seen_at) AS last_sign_in

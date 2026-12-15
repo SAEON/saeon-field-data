@@ -786,7 +786,7 @@ const VAR_TYPES = [
 
 const BLANK_ADD_FORM = { name: '', display_name: '', phen_type: '', data_family: 'met', unit: '°C', measure: 'avg', var_type: 'num' };
 
-function PhenomenaTable({ rows, onAdd, onEdit }) {
+function PhenomenaTable({ rows, onAdd, onEdit, canManage }) {
   const [search,    setSearch]    = useState('');
   const [famFilter, setFamFilter] = useState('all');
   const [page,      setPage]      = useState(1);
@@ -926,18 +926,18 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
             border: '1.5px solid var(--color-border)', background: 'var(--color-surface)',
             color: 'var(--color-text-med)', cursor: 'pointer', whiteSpace: 'nowrap' }}
         >↓ Export CSV</button>
-        <button
+        {canManage && <button
           onClick={() => { setShowAdd(v => !v); setAddErr(null); setAddForm(BLANK_ADD_FORM); }}
           style={{
             fontSize: 12, fontWeight: 700, padding: '5px 14px', borderRadius: 8,
             border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', marginLeft: 'auto',
             background: showAdd ? 'var(--color-text-med)' : 'var(--color-navy)',
             color: 'white' }}
-        >{showAdd ? '✕ Cancel' : '+ Add Phenomenon'}</button>
+        >{showAdd ? '✕ Cancel' : '+ Add Phenomenon'}</button>}
       </div>
 
       {/* Add Phenomenon form */}
-      {showAdd && (
+      {canManage && showAdd && (
         <div style={{
           border: '1.5px solid var(--color-navy)', borderRadius: 10,
           padding: '14px 16px', background: '#F8F9FB', display: 'flex', flexDirection: 'column', gap: 12,
@@ -1064,16 +1064,16 @@ function PhenomenaTable({ rows, onAdd, onEdit }) {
                           {MEASURE_LABELS[p.measure] || p.measure || '—'}
                         </td>
                         <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--color-border)', textAlign: 'right' }}>
-                          <button
+                          {canManage && <button
                             onClick={() => editOpenId === p.id ? setEditOpenId(null) : openEdit(p)}
                             style={{
                               fontSize: 10, fontWeight: 500, padding: '2px 8px', borderRadius: 6,
                               background: 'transparent', color: 'var(--color-text-med)',
                               border: '1px solid var(--color-border)', cursor: 'pointer' }}
-                          >{editOpenId === p.id ? '✕' : 'Edit'}</button>
+                          >{editOpenId === p.id ? '✕' : 'Edit'}</button>}
                         </td>
                       </tr>
-                      {editOpenId === p.id && (
+                      {canManage && editOpenId === p.id && (
                         <tr>
                           <td colSpan={6} style={{ padding: '10px 14px 14px', background: '#F0F4FF', borderBottom: '1px solid var(--color-border)' }}>
                             <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--color-navy)', marginBottom: 10 }}>
@@ -1553,6 +1553,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
         {!loading && !loadError && panelTab === 'phenomena' && (
           <PhenomenaTable
             rows={phenomena}
+            canManage={!!user?.isAdmin && user?.role === 'data_manager'}
             onAdd={row => setPhenomena(prev => [...prev, row])}
             onEdit={row => setPhenomena(prev => prev.map(p => p.id === row.id ? row : p))}
           />
