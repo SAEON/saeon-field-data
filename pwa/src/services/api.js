@@ -603,6 +603,10 @@ export function reassignColumnMapping(id, phenomenonId) {
   });
 }
 
+export function ignoreActiveColumnMapping(id) {
+  return request(`/api/column-mappings/${id}/ignore-active`, { method: 'POST' });
+}
+
 // ── Analytics (data manager) ───────────────────────────────────────────────
 
 export function getAnalytics(section, days = 30) {

@@ -542,6 +542,32 @@ router.post('/column-mappings/:id/reassign', requireRole('data_manager'), async 
   } catch (err) { next(err); }
 });
 
+// Stop storing a mapped column name. Files are re-read so its stored values are removed.
+// Names FDS recognises by itself (built-in or a phenomenon's own name) would still be stored, so they are refused.
+router.post('/column-mappings/:id/ignore-active', requireRole('data_manager'), async (req, res, next) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const current = (await db.getAllActiveMappings()).find(m => m.id === id);
+    if (!current) return res.status(404).json({ error: 'Mapping not found' });
+    const key = current.raw_name.toLowerCase();
+    const builtIn = [require('../parsers/campbell_toa5'), require('../parsers/saeon_stom')].some(p => p.PHEN_NAME_MAP?.[key]);
+    const standard = Object.keys(await db.getAllPhenomena()).some(n => n.toLowerCase() === key);
+    if (builtIn || standard) return res.status(400).json({ error: 'FDS recognises this name by itself, so ignoring it would not stop it being stored. Reassign it instead.' });
+
+    const row = await db.ignoreActiveColumnMapping(id, req.user?.id);
+    if (!row) return res.status(404).json({ error: 'Mapping not found' });
+
+    const files     = row.data_family ? await db.getParsedFilesForDataFamily(row.data_family) : await db.getFilesForMapping(id);
+    const reachable = files.filter(f => f.storage_path && fs.existsSync(f.storage_path));
+    for (const f of reachable) await db.resetFileToPending(f.id);
+    const filesQueued = reachable.length;
+    for (const f of reachable) setImmediate(() => parseInBackground(f, f.visit_id));
+
+    db.recordAudit({ actorId: req.user?.id, action: 'mapping.ignore_active', targetType: 'column_mapping', targetId: id, requestId: req.id, detail: { raw_name: row.raw_name, was_phenomenon_id: current.phenomenon_id, files_queued: filesQueued } });
+    res.json({ ...row, files_queued: filesQueued });
+  } catch (err) { next(err); }
+});
+
 router.get('/column-mappings/active', async (req, res, next) => {
   try {
     const rows = await db.getAllActiveMappings();

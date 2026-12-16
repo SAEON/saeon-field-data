@@ -2255,6 +2255,17 @@ async function ignoreColumnMapping(id, resolvedBy) {
   return result.rows[0];
 }
 
+// Stop storing a mapped column name: it becomes ignored (restorable from the Ignored list)
+async function ignoreActiveColumnMapping(id, resolvedBy) {
+  const result = await pool.query(`
+    UPDATE column_name_mappings
+    SET status = 'ignored', phenomenon_id = NULL, resolved_by = $2, resolved_at = NOW()
+    WHERE id = $1 AND status = 'active'
+    RETURNING *
+  `, [id, resolvedBy || null]);
+  return result.rows[0];
+}
+
 async function getAllActiveMappings() {
   const result = await pool.query(`
     SELECT cnm.id, cnm.raw_name, cnm.data_family, cnm.uz_units, cnm.uz_measure,
@@ -2467,6 +2478,7 @@ module.exports = {
   isMappingFromUser,
   resolveColumnMapping,
   ignoreColumnMapping,
+  ignoreActiveColumnMapping,
   getAllActiveMappings,
   updateColumnMappingNodes,
   getParsedFilesForDataFamily,

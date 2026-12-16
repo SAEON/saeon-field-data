@@ -9,7 +9,7 @@ import ReplaceFileButton from '../components/ReplaceFileButton.jsx';
 import { groupErrors } from '../utils/errorItems.js';
 import { waitForFile } from '../utils/waitForFile.js';
 import { calculationName } from '../utils/calculation.js';
-import { getFilesWithErrors, deleteFile, reparseFile, recalculateStation, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getIgnoredColumnMappings, restoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping } from '../services/api.js';
+import { getFilesWithErrors, deleteFile, reparseFile, recalculateStation, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getIgnoredColumnMappings, restoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping, ignoreActiveColumnMapping } from '../services/api.js';
 import DataTab from './DataTab.jsx';
 import StationRegistry   from './StationRegistry.jsx';
 import HistoryTab        from './HistoryTab.jsx';
@@ -386,7 +386,7 @@ function downloadCSV(rows) {
   URL.revokeObjectURL(a.href);
 }
 
-function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nodeEdits, saving, phenomena, onReassign }) {
+function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nodeEdits, saving, phenomena, onReassign, onIgnore }) {
   const [search,   setSearch]   = useState('');
   const [family,   setFamily]   = useState('all');
   const [nodeFilter, setNodeFilter] = useState('all');
@@ -416,6 +416,20 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
       setReassignSelId(null);
     } catch {
       setReassignError('Failed to reassign — please try again.');
+    } finally {
+      setReassignSaving(false);
+    }
+  }
+
+  async function handleIgnore(row) {
+    setReassignSaving(true);
+    setReassignError(null);
+    try {
+      await ignoreActiveColumnMapping(row.id);
+      onIgnore?.(row.id);
+      setReassigningId(null);
+    } catch (err) {
+      setReassignError(err?.message || 'Could not ignore — please try again.');
     } finally {
       setReassignSaving(false);
     }
@@ -651,6 +665,9 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                               <div style={{ fontSize: 11, color: '#856404', marginBottom: 6 }}>
                                 All data files across all stations will be reparsed in the background to re-attribute measurements to the column reassignment.
                               </div>
+                              <div style={{ fontSize: 11, color: '#C62828', marginBottom: 6 }}>
+                                Ignore instead: FDS stops storing this column at every station. Its values are removed from charts and tables when the files are re-read (a few minutes). You can restore it from the Ignored list.
+                              </div>
                               {reassignError && (
                                 <div style={{ fontSize: 11, color: '#C62828', marginBottom: 6 }}>{reassignError}</div>
                               )}
@@ -663,7 +680,17 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                                     background: (!reassignSelId || reassignSelId === row.phenomenon_id || reassignSaving) ? 'var(--color-border)' : 'var(--color-navy)',
                                     color: (!reassignSelId || reassignSelId === row.phenomenon_id || reassignSaving) ? 'var(--color-text-light)' : 'white',
                                     border: 'none', cursor: (!reassignSelId || reassignSaving) ? 'not-allowed' : 'pointer' }}
-                                >{reassignSaving ? 'Reassigning…' : 'Reassign'}</button>
+                                >{reassignSaving ? 'Saving…' : 'Reassign'}</button>
+                                <button
+                                  disabled={reassignSaving}
+                                  onClick={() => handleIgnore(row)}
+                                  title="Stop storing this column. Its stored values are removed when files are re-read. It can be restored from the Ignored list."
+                                  style={{
+                                    fontSize: 11, padding: '5px 12px', borderRadius: 6,
+                                    background: 'transparent', color: '#C62828',
+                                    border: '1px solid #C62828', cursor: reassignSaving ? 'not-allowed' : 'pointer',
+                                  }}
+                                >Ignore instead</button>
                                 <button
                                   onClick={() => setReassigningId(null)}
                                   style={{
@@ -1546,6 +1573,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
             saving={saving}
             phenomena={phenomena}
             onReassign={updated => setActive(a => a.map(r => r.id === updated.id ? { ...r, phenomenon_name: updated.phenomenon_name, phenomenon_id: updated.phenomenon_id } : r))}
+            onIgnore={id => setActive(a => a.filter(r => r.id !== id))}
           />
         )}
 
