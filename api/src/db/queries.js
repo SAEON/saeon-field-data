@@ -2152,14 +2152,19 @@ async function clearFileUnmappedColumns(fileId) {
   );
 }
 
+// The name still has at least one uploaded file behind it (links are removed when a file is deleted)
+const HAS_FILE = `(cnm.source_file_id IS NOT NULL
+  OR EXISTS (SELECT 1 FROM column_mapping_files hf WHERE hf.mapping_id = cnm.id))`;
+
 // Column names with the given status ('pending' or 'ignored').
 // userId: only names raised by files that user uploaded. Omit for all (data managers with the admin flag).
 async function getColumnMappingsByStatus(status, { userId = null } = {}) {
   const params = [status];
-  let mine = '';
+  // A pending name whose files have all been deleted or replaced has nothing left to map
+  let mine = status === 'pending' ? `AND ${HAS_FILE}` : '';
   if (userId != null) {
     params.push(userId);
-    mine = `AND EXISTS (
+    mine += ` AND EXISTS (
       SELECT 1 FROM column_mapping_files cmf
       JOIN uploaded_files ouf ON ouf.id = cmf.file_id
       JOIN field_visits   ofv ON ofv.id = ouf.visit_id

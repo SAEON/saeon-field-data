@@ -23,7 +23,9 @@ async function getSummary(days) {
                  COUNT(*) FILTER (WHERE parse_status = 'error')::int AS errors,
                  COUNT(*) FILTER (WHERE parse_status = 'pending')::int AS pending
           FROM uploaded_files WHERE uploaded_at >= ${since()}`, [days]),
-    rows(`SELECT COUNT(*) FILTER (WHERE status = 'pending')::int AS pending FROM column_name_mappings`),
+    rows(`SELECT COUNT(*) FILTER (WHERE status = 'pending' AND (source_file_id IS NOT NULL
+            OR EXISTS (SELECT 1 FROM column_mapping_files hf WHERE hf.mapping_id = column_name_mappings.id)))::int AS pending
+          FROM column_name_mappings`),
     rows(`SELECT COUNT(*)::int AS total,
                  COUNT(*) FILTER (WHERE event = 'op_failed')::int AS failed_ops,
                  COUNT(*) FILTER (WHERE event = 'link_down')::int AS link_drops

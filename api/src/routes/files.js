@@ -99,7 +99,8 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
     // Both are normalised below into a single async-iterable interface.
     let result;
     if (parser.streaming) {
-      result = await parser(fileRecord.storage_path, { extraMappings: activeColMaps });
+      const standardNames = Object.fromEntries(Object.keys(phenMap).map(n => [n.toLowerCase(), n]));
+      result = await parser(fileRecord.storage_path, { extraMappings: activeColMaps, standardNames });
     } else {
       const buffer = fs.readFileSync(fileRecord.storage_path);
       const parsed = await parser(buffer);

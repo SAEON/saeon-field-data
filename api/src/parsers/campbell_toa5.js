@@ -120,7 +120,7 @@ function readFirstNLines(filePath, n) {
   });
 }
 
-module.exports = async function parseCampbellToa5(filePath, { extraMappings = {} } = {}) {
+module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}, standardNames = {} } = {}) {
   const headerLines = await readFirstNLines(filePath, 4);
   if (headerLines.length < 4) throw new Error('TOA5 file too short — expected at least 4 header lines');
 
@@ -141,7 +141,8 @@ module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}
     const name = row1[i].trim();
     if (!name || name.toUpperCase() === 'RECORD') continue;
     const key     = name.toLowerCase();
-    const phenName = PHEN_NAME_MAP[key] || extraMappings[key] || null;
+    // A mapping someone chose in Pheno wins; then a column already named with an FDS standard name; then the built-in list
+    const phenName = extraMappings[key] || standardNames[key] || PHEN_NAME_MAP[key] || null;
     if (!phenName) unmappedColumns.set(name, {
       uz_units:   (row2[i] || '').trim() || null,
       uz_measure: (row3[i] || '').trim() || null,
@@ -199,3 +200,4 @@ module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}
 };
 
 module.exports.streaming = true;
+module.exports.PHEN_NAME_MAP = PHEN_NAME_MAP;

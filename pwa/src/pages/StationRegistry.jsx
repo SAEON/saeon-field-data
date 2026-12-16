@@ -666,7 +666,7 @@ const CATEGORY_LABEL = {
   wind:                 'Wind',
   radiation:            'Radiation',
   rain_gauge:           'Rain gauge',
-  soil:                 'Soil',
+  soil:                 'Soil / ground level',   // T107/T108/T109 are also used at ground level (grass minimum)
   leaf_wetness:         'Leaf wetness',
   snow:                 'Snow',
   weather_station:      'Weather station',

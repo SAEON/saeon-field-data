@@ -63,7 +63,7 @@ function readHeaderLine(filePath) {
   });
 }
 
-module.exports = async function parseSaeonStom(filePath, { extraMappings = {} } = {}) {
+module.exports = async function parseSaeonStom(filePath, { extraMappings = {}, standardNames = {} } = {}) {
   const headerLine = await readHeaderLine(filePath);
   if (!headerLine) throw new Error('STOM file: no header row found');
 
@@ -76,9 +76,10 @@ module.exports = async function parseSaeonStom(filePath, { extraMappings = {} } 
   for (let i = 0; i < headerRow.length; i++) {
     if (i === tsIdx) continue;
     const name = headerRow[i].trim();
-    if (!name) continue;
+    if (!name || name.toUpperCase() === 'RECORD') continue;
     const key      = name.toLowerCase();
-    const phenName = PHEN_NAME_MAP[key] || extraMappings[key] || null;
+    // A mapping someone chose in Pheno wins; then a column already named with an FDS standard name; then the built-in list
+    const phenName = extraMappings[key] || standardNames[key] || PHEN_NAME_MAP[key] || null;
     if (phenName) {
       cols.push({ index: i, phenName });
     } else {
@@ -145,3 +146,4 @@ module.exports = async function parseSaeonStom(filePath, { extraMappings = {} } 
 };
 
 module.exports.streaming = true;
+module.exports.PHEN_NAME_MAP = PHEN_NAME_MAP;
