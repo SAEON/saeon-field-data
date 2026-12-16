@@ -398,6 +398,7 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
   const [reassignSelId,   setReassignSelId]    = useState(null);
   const [reassignSaving,  setReassignSaving]   = useState(false);
   const [reassignError,   setReassignError]    = useState(null);
+  const [ignoringId,      setIgnoringId]       = useState(null);
 
   async function handleReassign(row) {
     if (!reassignSelId || reassignSelId === row.phenomenon_id) return;
@@ -427,7 +428,7 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
     try {
       await ignoreActiveColumnMapping(row.id);
       onIgnore?.(row.id);
-      setReassigningId(null);
+      setIgnoringId(null);
     } catch (err) {
       setReassignError(err?.message || 'Could not ignore — please try again.');
     } finally {
@@ -436,10 +437,17 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
   }
 
   function openReassign(row) {
+    setIgnoringId(null);
     setReassigningId(row.id);
     setReassignQuery('');
     setReassignSelId(null);
     setReassignError(null);
+  }
+
+  function openIgnore(row) {
+    setReassigningId(null);
+    setReassignError(null);
+    setIgnoringId(row.id);
   }
 
   const families = ['all', ...Array.from(new Set(rows.map(r => r.data_family).filter(Boolean))).sort()];
@@ -548,6 +556,7 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                   const isDirty    = !!nodeEdits[row.id];
                   const isSaving   = saving[`node_${row.id}`];
                   const isOpen     = reassigningId === row.id;
+                  const isIgnoring = ignoringId === row.id;
                   const phenQuery  = reassignQuery.toLowerCase();
                   const phenMatches = isOpen && phenomena
                     ? phenomena.filter(p =>
@@ -597,9 +606,52 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                                 border: '1px solid var(--color-border)',
                                 cursor: 'pointer' }}
                             >Reassign</button>
+                            <button
+                              onClick={() => openIgnore(row)}
+                              style={{
+                                fontSize: 10, fontWeight: 500, padding: '2px 8px', borderRadius: 6,
+                                background: 'transparent', color: '#C62828',
+                                border: '1px solid #C62828',
+                                cursor: 'pointer' }}
+                            >Ignore</button>
                           </div>
                         </td>
                       </tr>
+                      {isIgnoring && (
+                        <tr key={`ignore_${row.id}`}>
+                          <td colSpan={10} style={{ padding: '0 8px 10px 8px', background: '#FFF5F5' }}>
+                            <div style={{ padding: '10px 12px', borderRadius: 8, background: '#FFFAFA', border: '1px solid #C62828' }}>
+                              <div style={{ fontSize: 12, marginBottom: 6, color: 'var(--color-text-dark)' }}>
+                                Ignore <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{row.raw_name}</span>?
+                              </div>
+                              <div style={{ fontSize: 11, color: '#C62828', marginBottom: 6 }}>
+                                FDS stops storing this column at every station. Its values are removed from charts and tables when the files are re-read (a few minutes). You can restore it from the Ignored list.
+                              </div>
+                              {reassignError && (
+                                <div style={{ fontSize: 11, color: '#C62828', marginBottom: 6 }}>{reassignError}</div>
+                              )}
+                              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                <button
+                                  disabled={reassignSaving}
+                                  onClick={() => handleIgnore(row)}
+                                  style={{
+                                    fontSize: 11, fontWeight: 500, padding: '5px 14px', borderRadius: 6,
+                                    background: '#C62828', color: 'white',
+                                    border: 'none', cursor: reassignSaving ? 'not-allowed' : 'pointer', opacity: reassignSaving ? 0.6 : 1 }}
+                                >{reassignSaving ? 'Saving…' : 'Ignore'}</button>
+                                <button
+                                  onClick={() => setIgnoringId(null)}
+                                  style={{
+                                    fontSize: 11, padding: '5px 12px', borderRadius: 6,
+                                    background: 'transparent', color: 'var(--color-text-med)',
+                                    border: '1px solid var(--color-border)', cursor: 'pointer',
+                                  }}
+                                >Cancel</button>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
                       {isOpen && (
                         <tr key={`reassign_${row.id}`}>
                           <td colSpan={10} style={{ padding: '0 8px 10px 8px', background: '#FFFDE7' }}>
@@ -665,9 +717,6 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                               <div style={{ fontSize: 11, color: '#856404', marginBottom: 6 }}>
                                 All data files across all stations will be reparsed in the background to re-attribute measurements to the column reassignment.
                               </div>
-                              <div style={{ fontSize: 11, color: '#C62828', marginBottom: 6 }}>
-                                Ignore instead: FDS stops storing this column at every station. Its values are removed from charts and tables when the files are re-read (a few minutes). You can restore it from the Ignored list.
-                              </div>
                               {reassignError && (
                                 <div style={{ fontSize: 11, color: '#C62828', marginBottom: 6 }}>{reassignError}</div>
                               )}
@@ -681,16 +730,6 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                                     color: (!reassignSelId || reassignSelId === row.phenomenon_id || reassignSaving) ? 'var(--color-text-light)' : 'white',
                                     border: 'none', cursor: (!reassignSelId || reassignSaving) ? 'not-allowed' : 'pointer' }}
                                 >{reassignSaving ? 'Saving…' : 'Reassign'}</button>
-                                <button
-                                  disabled={reassignSaving}
-                                  onClick={() => handleIgnore(row)}
-                                  title="Stop storing this column. Its stored values are removed when files are re-read. It can be restored from the Ignored list."
-                                  style={{
-                                    fontSize: 11, padding: '5px 12px', borderRadius: 6,
-                                    background: 'transparent', color: '#C62828',
-                                    border: '1px solid #C62828', cursor: reassignSaving ? 'not-allowed' : 'pointer',
-                                  }}
-                                >Ignore instead</button>
                                 <button
                                   onClick={() => setReassigningId(null)}
                                   style={{
