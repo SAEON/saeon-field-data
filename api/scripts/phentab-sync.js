@@ -22,11 +22,18 @@ const APPLY   = args.includes('--apply');
 const REPARSE = args.includes('--reparse');
 if (!sheetFiles.length) { console.error('Usage: node scripts/phentab-sync.js <standard list> [<logger-name sheet>] [--apply] [--reparse]'); process.exit(1); }
 
-// Sheet names that FDS keeps under its own name (decided 2026-12-16): map to these, never add the sheet name
+// Sheet names that FDS keeps under its own name: map to these, never add the sheet name
 const FDS_NAMES = {
   temp_dew_point_avg:      'temp_dew_avg',
   pressure_vapour_def_avg: 'pressure_vpd_avg',
+  // Temporary: keep these on the names the met charts show
+  rad_short_in_avg:        'rad_solar_avg',
+  humid_rel:               'humid_rel_avg',
+  pressure_atm:            'pressure_atm_avg',
 };
+
+// Phenomena that lost a built-in column name: files holding them are re-read so the data moves
+const RESPLIT = ['temp_soil_avg'];
 
 // Rows that describe file structure, not measurements
 const SKIP_TYPES = new Set(['Timestamp', 'Record identification', 'Interference event']);
@@ -67,8 +74,10 @@ function readSheet(path) {
 }
 
 function buildStandard(rows) {
+  // Names are lower case (the sheets have e.g. temp_air_EC100_avg and temp_air_ec100_avg)
   const valid = rows.filter(r => !blank(r.phen_name) && !SKIP_TYPES.has(r.phen_type))
-                    .map(r => FDS_NAMES[r.phen_name] ? { ...r, phen_name: FDS_NAMES[r.phen_name] } : r);
+                    .map(r => ({ ...r, phen_name: r.phen_name.toLowerCase() }))
+                    .map(r => FDS_NAMES[r.phen_name] ? { ...r, phen_name: FDS_NAMES[r.phen_name], aliased: true } : r);
   const qa    = r => r.qa.toUpperCase() === 'TRUE';
 
   // One definition per phen_name: the first QA-checked row, else the first row
@@ -77,7 +86,7 @@ function buildStandard(rows) {
   for (const r of [...valid.filter(qa), ...valid.filter(r => !qa(r))]) {
     const cur = phenomena.get(r.phen_name);
     if (!cur) { phenomena.set(r.phen_name, r); continue; }
-    if (cur.units !== r.units || cur.measure !== r.measure) defConflicts.push({ name: r.phen_name, a: `${cur.units}/${cur.measure}`, b: `${r.units}/${r.measure}` });
+    if (!cur.aliased && !r.aliased && (cur.units !== r.units || cur.measure !== r.measure)) defConflicts.push({ name: r.phen_name, a: `${cur.units}/${cur.measure}`, b: `${r.units}/${r.measure}` });
   }
 
   // Raw (logger) column name → target. QA-checked rows win; two different targets = ambiguous
@@ -242,13 +251,16 @@ const table = (rows, cols) => {
   client.release();
   console.log(`\nApplied: ${added} phenomena added, ${mapped} Pending names mapped, ${corrected} wrong mappings corrected.`);
 
-  // Files that raised the changed names, plus any file still flagged with unrecognised columns
+  // Files that raised the changed names, any file still flagged with unrecognised columns, and files holding
+  // phenomena a built-in name was moved off (T107/temp_ground_avg left temp_soil_avg)
   const files = (await pool.query(`
     SELECT uf.* FROM uploaded_files uf
     WHERE uf.has_unmapped_columns
        OR uf.id IN (SELECT file_id FROM column_mapping_files WHERE mapping_id = ANY($1)
                     UNION SELECT source_file_id FROM column_name_mappings WHERE id = ANY($1))
-    ORDER BY uf.id`, [[...touched]])).rows;
+       OR EXISTS (SELECT 1 FROM raw_measurements rm JOIN phenomena p ON p.id = rm.phenomenon_id
+                  WHERE rm.file_id = uf.id AND p.name = ANY($2))
+    ORDER BY uf.id`, [[...touched], RESPLIT])).rows;
   console.log(`Files to re-read: ${files.length}${files.length ? ' (ids ' + files.map(f => f.id).join(', ') + ')' : ''}`);
 
   if (REPARSE && files.length) {

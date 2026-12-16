@@ -31,6 +31,7 @@ const SERIES = {
   ],
   soil_temp: [
     { field: 'temp_soil_avg', color: '#92400E', sw: 1.2, dash: null, label: 'temp_soil_avg (°C)', unit: '°C' },
+    { field: 'temp_ground_avg', color: '#D97706', sw: 1.2, dash: null, label: 'temp_ground_avg (°C)', unit: '°C' },
   ],
   leaf_wetness: [
     { field: 'leaf_wet_avg', color: '#16A34A', sw: 1.2, dash: null, label: 'leaf_wet_avg (mV)', unit: 'mV' },

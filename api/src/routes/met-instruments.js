@@ -75,7 +75,7 @@ router.get('/stations/:id/met', async (req, res, next) => {
       uv:           ['rad_uv_avg'],
       pressure:     ['pressure_atm_avg', 'pressure_vpd_avg'],
       rainfall:     ['rain_tot'],
-      soil_temp:    ['temp_soil_avg'],
+      soil_temp:    ['temp_soil_avg', 'temp_ground_avg'],
       leaf_wetness: ['leaf_wet_avg'],
       soil_moisture:['moisture_soil_avg'],
       evapo:        ['et_ref_tot'],

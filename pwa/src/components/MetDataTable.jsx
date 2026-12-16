@@ -74,6 +74,7 @@ const COLUMNS = {
   ],
   soil_temp: [
     { key: 'temp_soil_avg', label: 'temp_soil_avg (°C)', dp: 2 },
+    { key: 'temp_ground_avg', label: 'temp_ground_avg (°C)', dp: 2 },
   ],
   leaf_wetness: [
     { key: 'leaf_wet_avg', label: 'leaf_wet_avg (mV)', dp: 1 },
