@@ -60,7 +60,7 @@ const COLUMNS = {
     { key: 'wind_dir_sd',    label: 'wind_dir_sd (°)',      dp: 1 },
   ],
   radiation: [
-    { key: 'rad_solar_avg', label: 'rad_solar_avg (W/m²)', dp: 1 },
+    { key: 'rad_short_in_avg', label: 'rad_short_in_avg (W/m²)', dp: 1 },
   ],
   uv: [
     { key: 'rad_uv_avg', label: 'rad_uv_avg (W/m²)', dp: 2 },
@@ -91,7 +91,7 @@ const COLUMNS = {
 const PRIMARY_FIELD = {
   temperature:   'temp_air_avg',
   wind:          'wind_speed_avg',
-  radiation:     'rad_solar_avg',
+  radiation:     'rad_short_in_avg',
   uv:            'rad_uv_avg',
   pressure:      'pressure_atm_avg',
   rainfall:      'rain_tot',

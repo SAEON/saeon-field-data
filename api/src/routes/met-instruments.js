@@ -71,7 +71,7 @@ router.get('/stations/:id/met', async (req, res, next) => {
     const CATEGORY_PHENOMENA = {
       temperature:  ['temp_air_avg', 'temp_air_min', 'temp_air_max', 'humid_rel_avg', 'temp_dew_avg', 'temp_ground_min'],
       wind:         ['wind_speed_avg', 'wind_dir_avg', 'wind_dir_sd'],
-      radiation:    ['rad_solar_avg'],
+      radiation:    ['rad_short_in_avg'],
       uv:           ['rad_uv_avg'],
       pressure:     ['pressure_atm_avg', 'pressure_vpd_avg'],
       rainfall:     ['rain_tot'],

@@ -27,7 +27,6 @@ const FDS_NAMES = {
   temp_dew_point_avg:      'temp_dew_avg',
   pressure_vapour_def_avg: 'pressure_vpd_avg',
   // Temporary: keep these on the names the met charts show
-  rad_short_in_avg:        'rad_solar_avg',
   humid_rel:               'humid_rel_avg',
   pressure_atm:            'pressure_atm_avg',
 };

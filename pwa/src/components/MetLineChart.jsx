@@ -18,7 +18,7 @@ const SERIES = {
     { field: 'wind_speed_avg', color: '#1565C0', sw: 1.2, dash: null, label: 'wind_speed_avg (m/s)', unit: 'm/s' },
   ],
   radiation: [
-    { field: 'rad_solar_avg', color: '#F59E0B', sw: 1.2, dash: null, label: 'rad_solar_avg (W/m²)', unit: 'W/m²' },
+    { field: 'rad_short_in_avg', color: '#F59E0B', sw: 1.2, dash: null, label: 'rad_short_in_avg (W/m²)', unit: 'W/m²' },
   ],
   uv: [
     { field: 'rad_uv_avg', color: '#7C3AED', sw: 1.2, dash: null, label: 'rad_uv_avg (W/m²)', unit: 'W/m²' },
