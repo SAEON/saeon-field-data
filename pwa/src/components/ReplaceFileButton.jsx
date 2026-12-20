@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { replaceFile } from '../services/api.js';
+import { MISMATCH_LEAD } from '../utils/fileIdentity.js';
 
 // File picker filter per station type; the server enforces the same rule.
 const ACCEPT = { met: '.dat,.csv', rainfall: '.csv', groundwater: '.xle' };
@@ -20,6 +21,7 @@ export default function ReplaceFileButton({ file, family, onReplaced, className,
   const [picked, setPicked] = useState(null);   // the corrected file waiting for confirmation
   const [busy,   setBusy]   = useState(false);
   const [error,  setError]  = useState(null);
+  const [askStation, setAskStation] = useState(null);   // the server asks whether the file belongs to this station
 
   function choose() { input.current?.click(); }
 
@@ -28,6 +30,7 @@ export default function ReplaceFileButton({ file, family, onReplaced, className,
     e.target.value = '';   // allow choosing the same name again
     if (!f) return;
     setError(null);
+    setAskStation(null);
     setPicked(f);
   }
 
@@ -35,17 +38,20 @@ export default function ReplaceFileButton({ file, family, onReplaced, className,
     if (busy) return;
     setPicked(null);
     setError(null);
+    setAskStation(null);
   }
 
-  async function confirm() {
+  async function confirm(confirmStation = false) {
     setBusy(true);
     setError(null);
     try {
-      const created = await replaceFile(file.id, picked);
+      const created = await replaceFile(file.id, picked, { confirmStation });
       setPicked(null);
+      setAskStation(null);
       onReplaced?.(created);
     } catch (err) {
-      setError(err.message || 'The file could not be replaced. Please try again.');
+      if (err?.status === 409 && String(err.message || '').startsWith(MISMATCH_LEAD)) setAskStation(err.message);
+      else setError(err.message || 'The file could not be replaced. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -86,20 +92,32 @@ export default function ReplaceFileButton({ file, family, onReplaced, className,
             {error && (
               <div className="text-[12px] text-error leading-relaxed mb-4">{error}</div>
             )}
+            {askStation && (
+              <div className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium leading-relaxed mb-4"
+                style={{ background: '#FFF3E0', color: '#E65100', border: '1px solid #E6510033' }}>
+                {askStation}
+              </div>
+            )}
 
             <div className="flex gap-2.5">
               <button onClick={close} disabled={busy}
                 className="flex-1 border-[1.5px] border-border rounded-xl bg-white text-text-med font-medium" style={btn}>
                 Cancel
               </button>
-              {error ? (
+              {askStation ? (
+                <button onClick={() => confirm(true)} disabled={busy}
+                  className="flex-1 rounded-xl text-white font-medium border-none"
+                  style={{ ...btn, background: 'var(--color-navy)', opacity: busy ? 0.6 : 1 }}>
+                  {busy ? 'Replacing…' : 'Yes, upload here'}
+                </button>
+              ) : error ? (
                 <button onClick={choose} disabled={busy}
                   className="flex-1 rounded-xl text-white font-medium border-none"
                   style={{ ...btn, background: 'var(--color-navy)' }}>
                   Choose another file
                 </button>
               ) : (
-                <button onClick={confirm} disabled={busy}
+                <button onClick={() => confirm(false)} disabled={busy}
                   className="flex-1 rounded-xl text-white font-medium border-none"
                   style={{ ...btn, background: 'var(--color-navy)', opacity: busy ? 0.6 : 1 }}>
                   {busy ? 'Replacing…' : 'Replace file'}

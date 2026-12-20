@@ -9,7 +9,9 @@ import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import {
   getVisits, getVisit, uploadFile, getStationRainfall,
   getUsers, getOverdueStations, assignVisit, addVisitFollowupNote, updateVisitFollowupNote, reparseFile, updateStation, getStationSensorHistory,
+  deleteFile, confirmFileStation,
 } from '../services/api.js';
+import { MISMATCH_LEAD } from '../utils/fileIdentity.js';
 import { parseMaintType, maintFieldLabel, maintValueLabel } from '../utils/sensorMaintenance.js';
 import { sensorName } from '../utils/sensorIdentity.js';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -51,6 +53,13 @@ const OVERSIGHT_ROLES = new Set(['technician_lead', 'data_manager']);
 
 function daysSince(isoDate) {
   return (Date.now() - new Date(isoDate).getTime()) / (1000 * 60 * 60 * 24);
+}
+
+// Long logger program names are cut in the middle so the start and the date/version at the end stay visible
+function shortProgram(name, max = 32) {
+  if (!name || name.length <= max) return name;
+  const keep = Math.floor((max - 1) / 2);
+  return `${name.slice(0, keep)}…${name.slice(-keep)}`;
 }
 
 function fmtDate(iso) {
@@ -319,18 +328,33 @@ function AddFileSheet({ visit, onClose }) {
       parseState: 'uploading',
     }));
     setFiles(prev => [...prev, ...added]);
-    for (const f of added) {
-      try {
-        await uploadFile(visit.id, f.raw);
-        setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'pending' } : x));
-      } catch {
-        // Never reached the server (offline, or refused): the file has to be added again
-        setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'error', uploadFailed: true } : x));
+    for (const f of added) await send(f);
+  }
+
+  async function send(f, confirmStation = false) {
+    try {
+      await uploadFile(visit.id, f.raw, undefined, { confirmStation });
+      setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'pending', askStation: null } : x));
+    } catch (err) {
+      // The file may be from another station: ask before uploading it
+      if (err?.status === 409 && String(err.message || '').startsWith(MISMATCH_LEAD)) {
+        setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'ask', askStation: err.message } : x));
+        return;
       }
+      // Never reached the server (offline, or refused): the file has to be added again
+      setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'error', uploadFailed: true } : x));
     }
   }
 
-  const allDone = files.length > 0 && files.every(f => f.parseState !== 'uploading');
+  function answerYes(f) {
+    setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'uploading', askStation: null } : x));
+    send(f, true);
+  }
+  function answerCancel(f) {
+    setFiles(prev => prev.filter(x => x.localId !== f.localId));
+  }
+
+  const allDone = files.length > 0 && files.every(f => f.parseState !== 'uploading' && f.parseState !== 'ask');
 
   return (
     <div className="back-sheet-overlay">
@@ -357,7 +381,21 @@ function AddFileSheet({ visit, onClose }) {
           </div>
           <input ref={inputRef} type="file" multiple onChange={e => { addFiles(e.target.files); e.target.value = ''; }} className="hidden" />
         </div>
-        {files.map(f => (
+        {files.map(f => f.parseState === 'ask' ? (
+          <div key={f.localId} className="py-2" style={{ borderBottom: '1px solid var(--color-surface-dark)' }}>
+            <div className="text-[12px] font-medium text-text-dark truncate">{f.name}</div>
+            <div className="mt-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
+              style={{ background: '#FFF3E0', color: '#E65100', border: '1px solid #E6510033' }}>
+              {f.askStation}
+            </div>
+            <div className="mt-2 flex gap-2">
+              <button onClick={() => answerYes(f)} className="flex-1 h-9 border-none rounded-lg text-white text-[12px] font-medium"
+                style={{ background: 'var(--color-blue)' }}>Yes, upload here</button>
+              <button onClick={() => answerCancel(f)}
+                className="flex-1 h-9 border-[1.5px] border-border rounded-lg bg-white text-text-med text-[12px] font-medium">Cancel</button>
+            </div>
+          </div>
+        ) : (
           <div key={f.localId} className="flex items-center justify-between py-2"
             style={{ borderBottom: '1px solid var(--color-surface-dark)' }}>
             <span className="text-[12px] font-medium text-text-dark truncate flex-1 mr-2">{f.name}</span>
@@ -391,6 +429,9 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
   const [rainfallSummary, setRainfallSummary] = useState(null);
   const [reparsing,       setReparsing]       = useState(new Set());
   const [assignOpen,      setAssignOpen]      = useState(false);
+  const [removingId,      setRemovingId]      = useState(null);   // confirmed file waiting for "Remove?" answer
+  const [fileBusy,        setFileBusy]        = useState(null);
+  const [fileActionError, setFileActionError] = useState(null);
   const [followupNote,        setFollowupNote]        = useState('');
   const [followupNoteSaving,  setFollowupNoteSaving]  = useState(false);
   const [followupNoteErr,     setFollowupNoteErr]     = useState(null);
@@ -474,6 +515,35 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
     waitForFile({ visitId, fileId: created.id, family: visit?.data_family, onUpdate: setVisit, isCancelled: () => closed.current });
   }
 
+  // A file confirmed as "right station" that was wrong after all: remove it (FDS restores the values it replaced)
+  async function removeConfirmedFile(fileId) {
+    setFileBusy(fileId);
+    setFileActionError(null);
+    try {
+      await deleteFile(fileId);
+      setRemovingId(null);
+      getVisit(visitId).then(setVisit).catch(() => {});
+    } catch (err) {
+      setFileActionError({ id: fileId, message: err.message || 'The file could not be removed.' });
+    } finally {
+      setFileBusy(null);
+    }
+  }
+
+  // A file held because its values differ from FDS data: Yes, it belongs to this station
+  async function confirmHeld(fileId) {
+    setFileBusy(fileId);
+    setFileActionError(null);
+    try {
+      await confirmFileStation(fileId);
+      followReplacement({ id: fileId });
+    } catch (err) {
+      setFileActionError({ id: fileId, message: err.message || 'Could not confirm.' });
+    } finally {
+      setFileBusy(null);
+    }
+  }
+
   async function handleReparse(fileId) {
     setReparsing(prev => new Set([...prev, fileId]));
     try {
@@ -505,7 +575,8 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
   // Only files that could not be read are replaced; rainfall errors are retried with Reparse.
   const fileHasError   = f => f.parse_status === 'error' || f.rainfall_status === 'error';
   const canResolve     = (!!me?.isAdmin && me?.role === 'data_manager') || (me?.id != null && visit.technician_id === me.id);
-  const canReplace     = f => f.parse_status === 'error' && canResolve;
+  // Files with errors, and files someone confirmed as "right station" (in case that was wrong), can be replaced
+  const canReplace     = f => (f.parse_status === 'error' || f.identity_status === 'confirmed') && canResolve;
   const fixableFiles   = (visit.files || []).filter(canReplace);
   const siteReading    = (visit.readings || []).find(r => r.reading_type === 'overall_site_condition');
   const requiredTypes  = REQUIRED_PER_FAMILY[visit.data_family] || [];
@@ -748,7 +819,35 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
                             {f.record_count != null && ` · ${Number(f.record_count).toLocaleString()} records`}
                           </div>
                         )}
-                        {f.uploaded_by_name && <div className="text-[11px] text-text-light mt-0.5">Uploaded by {f.uploaded_by_name}</div>}
+                        {f.logger_program && (
+                          <div className="text-[11px] text-text-light mt-0.5 truncate" title={f.logger_program}>
+                            {[f.logger_model, f.logger_serial].filter(Boolean).join(' ')}
+                            {' · '}{shortProgram(f.logger_program)}
+                            {f.logger_program_sig && ` · sig ${f.logger_program_sig}`}
+                          </div>
+                        )}
+                        {f.program_changed && (
+                          <div className="text-[11px] text-text-dark mt-0.5">
+                            Program changed{f.prev_program_sig ? ` (was sig ${f.prev_program_sig})` : ''}
+                          </div>
+                        )}
+                        {f.uploaded_by_name && <div className="text-[11px] text-text-light mt-0.5">Uploaded by: {f.uploaded_by_name}{f.uploaded_at ? `, ${fmtDate(f.uploaded_at)}` : ''}</div>}
+                        {f.identity_status === 'confirmed' && (
+                          <div className="text-[11px] text-text-dark mt-0.5">
+                            Confirmed by: {f.identity_confirmed_by_name || '—'}{f.identity_confirmed_at ? `, ${fmtDate(f.identity_confirmed_at)}` : ''}
+                          </div>
+                        )}
+                        {removingId === f.id && (
+                          <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                            <span className="text-[11px] text-text-dark">Remove file and its data?</span>
+                            <button disabled={fileBusy === f.id} onClick={() => removeConfirmedFile(f.id)}
+                              className="detail-link-btn p-0 text-[11px]" style={{ color: 'var(--color-error)' }}>
+                              {fileBusy === f.id ? 'Removing…' : 'Remove'}
+                            </button>
+                            <button onClick={() => setRemovingId(null)} className="detail-link-btn p-0 text-[11px]">Cancel</button>
+                          </div>
+                        )}
+                        {fileActionError?.id === f.id && <div className="text-[11px] text-error mt-0.5">{fileActionError.message}</div>}
                         {f.parse_error && <div className="text-[11px] text-text-dark mt-0.5">⚠ {f.parse_error}</div>}
                         {f.rainfall_status && f.rainfall_status !== 'done' && (
                           <div className="text-[11px] text-text-light mt-0.5">
@@ -769,7 +868,17 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
                         <span className="text-[11px] font-medium text-text-light">
                           {isParsed ? 'Parsed' : isError ? '⚠ Failed' : 'Processing'}
                         </span>
-                        {(fileHasError(f) ? canResolve : isOversight) && (
+                        {f.identity_status === 'needs_confirm' && canResolve && (
+                          <button disabled={fileBusy === f.id} onClick={() => confirmHeld(f.id)} className="detail-link-btn p-0 text-[11px]">
+                            Yes, right station
+                          </button>
+                        )}
+                        {f.identity_status === 'confirmed' && canResolve && removingId !== f.id && (
+                          <button onClick={() => { setRemovingId(f.id); setFileActionError(null); }} className="detail-link-btn p-0 text-[11px]">
+                            Remove
+                          </button>
+                        )}
+                        {f.identity_status !== 'needs_confirm' && (fileHasError(f) ? canResolve : isOversight) && (
                           <button disabled={isRep} onClick={() => handleReparse(f.id)} className="detail-link-btn p-0 text-[11px]"
                             style={{ opacity: isRep ? 0.5 : 1 }}>
                             {isRep ? 'Reparsing…' : '↺ Reparse'}

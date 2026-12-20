@@ -120,6 +120,28 @@ function readFirstNLines(filePath, n) {
   });
 }
 
+// First line of a TOA5 file: "TOA5", station name, model, serial, OS, program, signature, table
+function headerFromRow0(row0) {
+  const v = i => (row0[i] || '').trim() || null;
+  const program = v(5);
+  return {
+    label:              v(1),
+    serial:             v(3),
+    logger_model:       v(2),
+    logger_os:          v(4),
+    logger_program:     program ? program.replace(/^(CPU|USR|CRD):/i, '') : null,
+    logger_program_sig: v(6),
+    logger_table:       v(7),
+  };
+}
+
+async function readToa5Header(filePath) {
+  const [first] = await readFirstNLines(filePath, 1);
+  if (!first) return null;
+  const row0 = splitLine(first);
+  return (row0[0] || '').trim().toUpperCase() === 'TOA5' ? headerFromRow0(row0) : null;
+}
+
 module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}, standardNames = {} } = {}) {
   const headerLines = await readFirstNLines(filePath, 4);
   if (headerLines.length < 4) throw new Error('TOA5 file too short — expected at least 4 header lines');
@@ -196,8 +218,9 @@ module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}
     }
   }
 
-  return { streamName, stream: stream(), _metadata: { unmappedColumns: [...unmappedColumns.entries()].map(([name, meta]) => ({ name, ...meta })) } };
+  return { streamName, stream: stream(), _metadata: { ...headerFromRow0(row0), unmappedColumns: [...unmappedColumns.entries()].map(([name, meta]) => ({ name, ...meta })) } };
 };
 
 module.exports.streaming = true;
 module.exports.PHEN_NAME_MAP = PHEN_NAME_MAP;
+module.exports.readToa5Header = readToa5Header;

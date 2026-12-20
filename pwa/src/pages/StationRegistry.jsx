@@ -5,7 +5,7 @@ import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import ProfileButton from '../auth/ProfileSheet.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
 import HeaderTitle from '../components/HeaderTitle.jsx';
-import { getStationsRegistry, createStation, updateStation, deactivateStation, getStationCoverage, getUsers, getInstrumentHistory, createInstrumentRecord, getVisits, getMetInstrumentTypes, getStationSensors, getStationSensorHistory, assignSensor, decommissionSensor, getBarologgerStations, getDepartments } from '../services/api.js';
+import { getStationsRegistry, createStation, updateStation, deactivateStation, getStationCoverage, getUsers, getInstrumentHistory, createInstrumentRecord, getVisits, getMetInstrumentTypes, getStationSensors, getStationSensorHistory, assignSensor, decommissionSensor, getBarologgerStations, getDepartments, getStationLoggerPrograms } from '../services/api.js';
 
 const DATA_FAMILY_OPTIONS = [
   { value: 'groundwater', label: 'Groundwater' },
@@ -494,6 +494,10 @@ function StationSheet({ station, onClose, onSaved }) {
           <MetSensorsSection station={station} />
         )}
 
+        {!isNew && station?.data_family === 'met' && (
+          <LoggerProgramSection station={station} />
+        )}
+
         {error && <div className="text-[11px] text-error mt-2">{error}</div>}
 
         <div className="flex gap-2 mt-4">
@@ -672,6 +676,44 @@ const CATEGORY_LABEL = {
   weather_station:      'Weather station',
   datalogger:           'Datalogger',
 };
+
+// Logger programs read from the first line of this station's Campbell files (read-only)
+function LoggerProgramSection({ station }) {
+  const [rows, setRows] = useState(null);
+
+  useEffect(() => {
+    if (!station?.id) return;
+    getStationLoggerPrograms(station.id).then(setRows).catch(() => setRows([]));
+  }, [station?.id]);
+
+  const day = iso => iso ? new Date(iso).toLocaleDateString('en-ZA', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+  return (
+    <div style={{ marginTop: 16 }}>
+      <div className="text-[12px] font-medium text-text-dark mb-2">Logger program</div>
+      {rows === null ? (
+        <div className="text-[11px] text-text-light">Loading…</div>
+      ) : rows.length === 0 ? (
+        <div className="text-[11px] text-text-light">No logger files yet.</div>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          {rows.map((r, i) => (
+            <div key={i} className="px-2.5 py-2 rounded-lg bg-surface">
+              <div className="text-[12px] text-text-dark break-all">
+                {r.logger_program}{r.logger_program_sig && <span className="text-text-light"> · sig {r.logger_program_sig}</span>}
+                {i === 0 && <span className="text-[10px] text-text-light"> · current</span>}
+              </div>
+              <div className="text-[10px] text-text-light mt-0.5">
+                {[r.logger_model, r.logger_serial && `S/N ${r.logger_serial}`].filter(Boolean).join(' ')}
+                {' · '}{day(r.from_date)} – {day(r.to_date)} · {r.file_count} file{r.file_count === 1 ? '' : 's'}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function MetSensorsSection({ station }) {
   const [sensors,       setSensors]       = useState(null);

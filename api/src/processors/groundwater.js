@@ -293,7 +293,10 @@ async function processGroundwater(stationId) {
   // Load raw level + ancillary measurements (water_level_smp, temp_c, conductivity_smp)
   const rawLevel = await db.getRawGroundwaterForStation(stationId);
   const levelPts = rawLevel.filter(r => r.phenomenon_name === 'water_level_smp');
-  if (!levelPts.length) return { processed: 0 };
+  if (!levelPts.length) {
+    await db.replaceStationGroundwater(stationId, []);   // no raw data left: no levels either
+    return { processed: 0 };
+  }
 
   const streamId = levelPts[0].stream_id;
 
@@ -356,7 +359,7 @@ async function processGroundwater(stationId) {
     log.info('[gw] elevation_m not set — drift correction skipped', { station_id: stationId });
   }
 
-  await db.upsertGroundwaterLevels(rows);
+  await db.replaceStationGroundwater(stationId, rows);
   log.info('[gw] Processed', { station_id: stationId, rows: rows.length });
   return { processed: rows.length };
 }

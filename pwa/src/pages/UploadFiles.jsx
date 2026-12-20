@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { reparseFile, deleteFile, getVisit, getStationCoverage, isTransientError } from '../services/api.js';
+import { reparseFile, deleteFile, getVisit, getStationCoverage, isTransientError, getLoggerIdentities, confirmFileStation } from '../services/api.js';
+import { checkPickedFile, MISMATCH_LEAD } from '../utils/fileIdentity.js';
 import { queueUpload, cancelUpload, retryUpload } from '../services/uploadQueue.js';
 import { failureLabel, failureHint, retryTitle } from '../utils/fileFailure.js';
 import { enqueueOp, flushOutbox } from '../services/outbox.js';
@@ -155,13 +156,25 @@ async function previewHoboCSV(rawFile) {
 
 const PAGE_SIZE = 20;
 
-function FilePreviewCard({ raw, preview }) {
+// Shown on a picked file that may be from another station
+function StationWarning({ station }) {
+  if (station?.status !== 'mismatch') return null;
+  return (
+    <div className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
+      style={{ background: '#FFF3E0', color: '#E65100', border: '1px solid #E6510033' }}>
+      {station.message}
+    </div>
+  );
+}
+
+function FilePreviewCard({ raw, preview, station }) {
   const [page, setPage] = useState(0);
   if (!preview) {
     return (
       <div className="rounded-xl p-3" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
         <div className="text-[12px] font-medium text-text-dark truncate mb-1">{raw.name}</div>
         <div className="text-[11px] text-text-light">Preview not available — file will still upload normally.</div>
+        <StationWarning station={station} />
       </div>
     );
   }
@@ -174,6 +187,7 @@ function FilePreviewCard({ raw, preview }) {
       {/* Summary strip */}
       <div className="px-3 py-2.5" style={{ background: 'var(--color-surface)' }}>
         <div className="text-[12px] font-medium text-text-dark truncate mb-2">{raw.name}</div>
+        <StationWarning station={station} />
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {preview.serial && (
             <span className="text-[11px] text-text-light">Serial <span className="font-medium text-text-dark">{preview.serial}</span></span>
@@ -358,7 +372,8 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
         });
         if (hasUnmapped) onUnmappedDetected?.();
       } else if (dbFile.parse_status === 'error') {
-        patchFile(localId, { parseState: 'error', parseError: dbFile.parse_error || 'Unknown parse error' });
+        patchFile(localId, { parseState: 'error', parseError: dbFile.parse_error || 'Unknown parse error',
+                             heldForStation: dbFile.identity_status === 'needs_confirm' });
       } else {
         pollTimers.current[localId] = setTimeout(() => pollStatus(localId, dbId), 2000);
       }
@@ -379,10 +394,12 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
     }
     setRejectedFiles(rejected.map(f => f.name));
     if (accepted.length === 0) return;
+    const identities = await getLoggerIdentities().catch(() => null);   // saved copy when offline
     const previews = await Promise.all(accepted.map(async raw => {
       const ext = raw.name.split('.').pop().toLowerCase();
       const preview = ext === 'csv' ? await previewHoboCSV(raw) : null;
-      return { raw, preview };
+      const station = await checkPickedFile(raw, stationId, identities).catch(() => null);
+      return { raw, preview, station };
     }));
     setPendingPreviews(previews);
   }
@@ -400,7 +417,8 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
       dateRange:  null,
       records:    null,
     }));
-    const toStore = pendingPreviews.map(({ raw }, i) => queueUpload(visitId, raw, added[i].localId));
+    const toStore = pendingPreviews.map(({ raw, station }, i) =>
+      queueUpload(visitId, raw, added[i].localId, { confirmStation: station?.status === 'mismatch' }));
     setPendingPreviews(null);
     setFiles(prev => [...prev, ...added]);
     Promise.all(toStore).then(() => flushOutbox({ force: true }));
@@ -427,6 +445,29 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
       pollTimers.current[localId] = setTimeout(() => pollStatus(localId, f.dbId), 1500);
     } catch (err) {
       patchFile(localId, { parseState: 'error', parseError: err.message || 'Retry request failed' });
+    }
+  }
+
+  // The server asked whether the file belongs to this station: Yes sends it again with the answer
+  async function confirmStationUpload(localId) {
+    const ok = await retryUpload(visitId, localId, { confirmStation: true });
+    patchFile(localId, ok
+      ? { parseState: 'queued', parseError: null }
+      : { parseState: 'error', parseError: 'This file is no longer stored on the device — please add it again.' });
+    if (ok) flushOutbox({ force: true });
+  }
+
+  // A file held because its values differ from FDS data: Yes, it belongs to this station
+  async function confirmHeldFile(localId) {
+    const f = files.find(x => x.localId === localId);
+    if (!f?.dbId) return;
+    try {
+      await confirmFileStation(f.dbId);
+      patchFile(localId, { parseState: 'pending', parseError: null, heldForStation: false });
+      clearTimeout(pollTimers.current[localId]);
+      pollTimers.current[localId] = setTimeout(() => pollStatus(localId, f.dbId), 1500);
+    } catch (err) {
+      patchFile(localId, { parseError: err.message || 'Could not confirm' });
     }
   }
 
@@ -631,6 +672,9 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                 const isErr       = file.parseState === 'error';
                 const isParsed    = file.parseState === 'parsed';
                 const isUploading = file.parseState === 'uploading';
+                // Refused by the server until someone answers the wrong-station question / held by the values check
+                const askStation  = isErr && !file.dbId && String(file.parseError || '').startsWith(MISMATCH_LEAD);
+                const askHeld     = isErr && !!file.dbId && !!file.heldForStation;
                 const isPending   = file.parseState === 'pending';
                 const isQueued    = file.parseState === 'queued';
                 const isRetrying  = file.parseState === 'retrying';
@@ -664,7 +708,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                       </div>
 
                       <div className="flex gap-1.5 shrink-0">
-                        {isErr && (
+                        {isErr && !askStation && !askHeld && (
                           <button
                             onClick={() => retryFile(file.localId)}
                             title={retryTitle(file)}
@@ -736,6 +780,24 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                       )}
                     </div>
 
+                    {(askStation || askHeld) && (
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          onClick={() => (askStation ? confirmStationUpload(file.localId) : confirmHeldFile(file.localId))}
+                          className="flex-1 h-9 border-none rounded-lg text-white text-[12px] font-medium"
+                          style={{ background: 'var(--color-blue)' }}
+                        >
+                          {askStation ? 'Yes, upload here' : 'Yes, right station'}
+                        </button>
+                        <button
+                          onClick={() => removeFile(file.localId)}
+                          className="flex-1 h-9 border-[1.5px] border-border rounded-lg bg-white text-text-med text-[12px] font-medium"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+
                     {isParsed && file.hasGap && (
                       <div
                         className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
@@ -802,8 +864,8 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
 
             {/* Scrollable file cards */}
             <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-3">
-              {pendingPreviews.map(({ raw, preview }, idx) => (
-                <FilePreviewCard key={idx} raw={raw} preview={preview} />
+              {pendingPreviews.map(({ raw, preview, station }, idx) => (
+                <FilePreviewCard key={idx} raw={raw} preview={preview} station={station} />
               ))}
             </div>
 
@@ -820,7 +882,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                 className="flex-1 h-12 border-none rounded-xl text-white text-sm font-medium"
                 style={{ background: 'var(--color-blue)' }}
               >
-                Upload
+                {pendingPreviews.some(p => p.station?.status === 'mismatch') ? 'Yes, upload here' : 'Upload'}
               </button>
             </div>
           </div>

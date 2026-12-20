@@ -10,9 +10,11 @@ import { uploadFile, deleteFile } from './api.js';
 const STORE = 'upload_queue';
 const inFlight = new Map(); // localId → AbortController
 
-export async function queueUpload(visitId, file, localId) {
+// confirmStation: the person already said Yes to the wrong-station question for this file
+export async function queueUpload(visitId, file, localId, { confirmStation = false } = {}) {
   const db = await getDB();
-  await db.put(STORE, { localId, visit_id: visitId, blob: file, name: file.name, size: file.size, created_at: new Date().toISOString() });
+  await db.put(STORE, { localId, visit_id: visitId, blob: file, name: file.name, size: file.size, created_at: new Date().toISOString(),
+                        confirm_station: confirmStation });
   await enqueueOp('upload', visitId, { localId, name: file.name, size: file.size });
 }
 
@@ -33,8 +35,14 @@ export async function cancelUpload(localId) {
   } catch { /* non-fatal */ }
 }
 
-// Put a failed upload back in the queue (re-adds it if the old op is gone but the file is still stored)
-export async function retryUpload(visitId, localId) {
+// Put a failed upload back in the queue (re-adds it if the old op is gone but the file is still stored).
+// confirmStation: the server asked whether the file belongs to this station and the person said Yes.
+export async function retryUpload(visitId, localId, { confirmStation = false } = {}) {
+  if (confirmStation) {
+    const store = await getDB();
+    const rec = await store.get(STORE, localId);
+    if (rec) await store.put(STORE, { ...rec, confirm_station: true });
+  }
   const failed = (await getOps(visitId)).find(o => o.type === 'upload' && o.payload?.localId === localId);
   if (failed) { await retryOp(failed.id); return true; }
   const db = await getDB();
@@ -54,7 +62,7 @@ registerHandler('upload', async op => {
   const controller = new AbortController();
   inFlight.set(localId, controller);
   try {
-    const result = await uploadFile(op.visit_id, rec.blob, controller.signal);
+    const result = await uploadFile(op.visit_id, rec.blob, controller.signal, { confirmStation: !!rec.confirm_station });
     await db.delete(STORE, localId);
     return result;
   } finally {

@@ -42,6 +42,18 @@ router.get('/logger-snapshots', async (req, res, next) => {
   }
 });
 
+// GET /api/stations/logger-identities
+// Loggers seen on accepted files at every station; the app keeps a copy to ask before uploading a file
+// that may be from another station (also offline).
+router.get('/logger-identities', async (req, res, next) => {
+  try {
+    const [loggers, stations] = await Promise.all([db.getLoggerIdentities(), db.getStationSerials()]);
+    res.json({ loggers, stations });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/stations/:id/raw-tips?from=&to=
 router.get('/:id/raw-tips', async (req, res, next) => {
   try {
@@ -73,6 +85,16 @@ router.get('/:id/power-specs', async (req, res, next) => {
   try {
     const rows = await db.getLatestPowerSpecs(parseInt(req.params.id, 10));
     res.json(Object.fromEntries(rows.map(r => [r.reading_type, r.value_numeric ?? r.value_text])));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/stations/:id/logger-programs
+// Logger programs (name + signature) seen in this station's Campbell files, newest first.
+router.get('/:id/logger-programs', async (req, res, next) => {
+  try {
+    res.json(await db.getStationLoggerPrograms(parseInt(req.params.id, 10)));
   } catch (err) {
     next(err);
   }

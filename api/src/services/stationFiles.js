@@ -24,9 +24,36 @@ function hasCalculation(family) {
   return !!CALCULATORS[family];
 }
 
+// One calculation per station at a time. A request that arrives while one runs makes it run once more afterwards,
+// so the last result always reflects the latest raw data (two overlapping runs could otherwise let the older one
+// write its results last).
+const calcRuns = new Map();   // stationId → { again, done }
+function calculateStation(stationId, family) {
+  const current = calcRuns.get(stationId);
+  if (current) { current.again = true; return current.done; }
+  const state = { again: false };
+  state.done = (async () => {
+    try {
+      for (;;) {
+        state.again = false;
+        try {
+          const result = await calculateOnce(stationId, family);
+          if (!state.again) return result;
+        } catch (e) {
+          if (!state.again) throw e;
+        }
+      }
+    } finally {
+      calcRuns.delete(stationId);
+    }
+  })();
+  calcRuns.set(stationId, state);
+  return state.done;
+}
+
 // Runs the calculation and records pending → done / error. Throws on failure (after recording it).
 // Groundwater: boreholes that use this station as their barologger are recalculated too.
-async function calculateStation(stationId, family) {
+async function calculateOnce(stationId, family) {
   const run = CALCULATORS[family];
   if (!run) return null;
   await db.setCalcStatusForStation(stationId, 'pending');

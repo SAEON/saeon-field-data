@@ -428,15 +428,57 @@ async function updateVisitFollowupNote(noteId, note, editorId) {
   return result.rows[0] || null;
 }
 
+// Logger programs seen in a station's Campbell files, newest first (worked out from the files)
+async function getStationLoggerPrograms(stationId) {
+  const result = await pool.query(
+    `SELECT uf.logger_model, uf.logger_serial, uf.logger_program, uf.logger_program_sig,
+            MIN(uf.date_range_start) AS from_date,
+            MAX(uf.date_range_end)   AS to_date,
+            COUNT(*)::int            AS file_count
+     FROM   uploaded_files uf
+     JOIN   field_visits fv ON fv.id = uf.visit_id
+     WHERE  fv.station_id = $1
+       AND  uf.parse_status = 'parsed'
+       AND  uf.logger_program IS NOT NULL
+     GROUP  BY uf.logger_model, uf.logger_serial, uf.logger_program, uf.logger_program_sig
+     ORDER  BY MAX(uf.date_range_end) DESC NULLS LAST`,
+    [stationId]
+  );
+  return result.rows;
+}
+
 async function getVisitFiles(visitId) {
   const result = await pool.query(
     `SELECT uf.id, uf.original_name, uf.file_format, uf.parse_status, uf.parse_error,
             uf.date_range_start, uf.date_range_end, uf.record_count,
             uf.has_gap, uf.gap_days, uf.has_overlap, uf.overlap_days, uf.stream_name, uf.uploaded_at,
             uf.rainfall_status, uf.rainfall_error, uf.has_unmapped_columns,
-            uf.uploaded_by, ub.full_name AS uploaded_by_name
+            uf.uploaded_by, ub.full_name AS uploaded_by_name,
+            uf.logger_label, uf.logger_serial, uf.logger_model, uf.logger_program, uf.logger_program_sig, uf.logger_table,
+            uf.identity_status, uf.identity_detail, uf.identity_confirmed_at, cb.full_name AS identity_confirmed_by_name,
+            prev.logger_program     AS prev_program,
+            prev.logger_program_sig AS prev_program_sig,
+            (prev.id IS NOT NULL AND (prev.logger_program     IS DISTINCT FROM uf.logger_program
+                                   OR prev.logger_program_sig IS DISTINCT FROM uf.logger_program_sig)) AS program_changed
      FROM   uploaded_files uf
+     JOIN   field_visits fv ON fv.id = uf.visit_id
      LEFT JOIN users ub ON ub.id = uf.uploaded_by
+     LEFT JOIN users cb ON cb.id = uf.identity_confirmed_by
+     -- The station's previous Campbell file from the same table, to show when the logger program changed
+     LEFT JOIN LATERAL (
+       SELECT p.id, p.logger_program, p.logger_program_sig
+       FROM   uploaded_files p
+       JOIN   field_visits pv ON pv.id = p.visit_id
+       WHERE  uf.logger_program IS NOT NULL
+         AND  pv.station_id = fv.station_id
+         AND  p.id <> uf.id
+         AND  p.parse_status = 'parsed'
+         AND  p.logger_program IS NOT NULL
+         AND  p.logger_table IS NOT DISTINCT FROM uf.logger_table
+         AND  (p.date_range_start, p.id) < (uf.date_range_start, uf.id)   -- same start: the earlier upload comes first
+       ORDER  BY p.date_range_start DESC, p.id DESC
+       LIMIT  1
+     ) prev ON true
      WHERE  uf.visit_id = $1
      ORDER  BY uf.uploaded_at`,
     [visitId]
@@ -488,18 +530,22 @@ async function getFileByHashAndVisit(fileHash, visitId) {
   return result.rows[0] || null;
 }
 
-async function createUploadedFile({ visitId, originalName, fileHash, fileSizeBytes, storagePath, fileFormat, uploadedBy = null }) {
+async function createUploadedFile({ visitId, originalName, fileHash, fileSizeBytes, storagePath, fileFormat, uploadedBy = null,
+                                    identityStatus = null, identityDetail = null, identityConfirmedBy = null }) {
   const result = await pool.query(
     `INSERT INTO uploaded_files
-       (visit_id, original_name, file_hash, file_size_bytes, storage_path, file_format, uploaded_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+       (visit_id, original_name, file_hash, file_size_bytes, storage_path, file_format, uploaded_by,
+        identity_status, identity_detail, identity_confirmed_by, identity_confirmed_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $10::int IS NULL THEN NULL ELSE NOW() END)
      RETURNING *`,
-    [visitId, originalName, fileHash, fileSizeBytes, storagePath, fileFormat, uploadedBy]
+    [visitId, originalName, fileHash, fileSizeBytes, storagePath, fileFormat, uploadedBy,
+     identityStatus, identityDetail ? JSON.stringify(identityDetail) : null, identityConfirmedBy]
   );
   return result.rows[0];
 }
 
-async function updateFileParsed(id, { dateRangeStart, dateRangeEnd, recordCount, streamName, loggerLabel, loggerSerial, loggerLaunchedAt, loggerDownloadedAt }) {
+async function updateFileParsed(id, { dateRangeStart, dateRangeEnd, recordCount, streamName, loggerLabel, loggerSerial, loggerLaunchedAt, loggerDownloadedAt,
+                                     loggerModel, loggerOs, loggerProgram, loggerProgramSig, loggerTable }) {
   const result = await pool.query(
     `UPDATE uploaded_files
      SET    parse_status          = 'parsed',
@@ -510,11 +556,17 @@ async function updateFileParsed(id, { dateRangeStart, dateRangeEnd, recordCount,
             logger_label          = COALESCE($6, logger_label),
             logger_serial         = COALESCE($7, logger_serial),
             logger_launched_at    = COALESCE($8, logger_launched_at),
-            logger_downloaded_at  = COALESCE($9, logger_downloaded_at)
+            logger_downloaded_at  = COALESCE($9, logger_downloaded_at),
+            logger_model          = COALESCE($10, logger_model),
+            logger_os             = COALESCE($11, logger_os),
+            logger_program        = COALESCE($12, logger_program),
+            logger_program_sig    = COALESCE($13, logger_program_sig),
+            logger_table          = COALESCE($14, logger_table)
      WHERE  id = $1
      RETURNING *`,
     [id, dateRangeStart, dateRangeEnd, recordCount, streamName ?? null,
-     loggerLabel ?? null, loggerSerial ?? null, loggerLaunchedAt ?? null, loggerDownloadedAt ?? null]
+     loggerLabel ?? null, loggerSerial ?? null, loggerLaunchedAt ?? null, loggerDownloadedAt ?? null,
+     loggerModel ?? null, loggerOs ?? null, loggerProgram ?? null, loggerProgramSig ?? null, loggerTable ?? null]
   );
   await recordParseEvent(id, 'parsed', null);
   return result.rows[0] || null;
@@ -784,7 +836,8 @@ async function getUnparsedFiles() {
 }
 
 async function deleteMeasurementsByFile(fileId) {
-  await pool.query(`DELETE FROM raw_measurements WHERE file_id = $1`, [fileId]);
+  const result = await pool.query(`DELETE FROM raw_measurements WHERE file_id = $1`, [fileId]);
+  return result.rowCount;
 }
 
 async function countFilesByStoragePath(storagePath) {
@@ -804,7 +857,8 @@ async function deleteUploadedFile(id) {
 // Only call this for status='draft' visits.
 async function deleteDraftVisit(visitId) {
   const files = await pool.query(
-    `SELECT storage_path, parse_status FROM uploaded_files WHERE visit_id = $1`,
+    `SELECT id, visit_id, storage_path, parse_status, file_format, stream_name, date_range_start, date_range_end
+     FROM uploaded_files WHERE visit_id = $1`,
     [visitId]
   );
   await pool.query(`DELETE FROM uploaded_files   WHERE visit_id = $1`, [visitId]);
@@ -884,6 +938,123 @@ async function deleteMeasurementsInRange(streamId, from, to, excludeFileId) {
        AND file_id != $4`,
     [streamId, from, to, excludeFileId]
   );
+}
+
+// =============================================================
+// WRONG-STATION CHECK
+// =============================================================
+
+// Loggers seen on files FDS accepted: one row per station + file type + serial, newest data last seen.
+// With stationId/serial: only rows for that station or that serial (the API check); without: every station (the app's copy).
+async function getLoggerIdentities({ stationId = null, serial = null, excludeFileId = null } = {}) {
+  const result = await pool.query(
+    `SELECT fv.station_id, s.display_name AS station_name,
+            CASE WHEN uf.file_format = 'hobo_binary' THEN 'hobo_csv' ELSE uf.file_format END AS file_format,
+            uf.logger_serial AS serial,
+            (ARRAY_AGG(uf.logger_label ORDER BY COALESCE(uf.date_range_end, uf.uploaded_at) DESC))[1] AS label,
+            MAX(COALESCE(uf.date_range_end, uf.uploaded_at)) AS last_at
+     FROM   uploaded_files uf
+     JOIN   field_visits fv ON fv.id = uf.visit_id
+     JOIN   stations s      ON s.id  = fv.station_id
+     WHERE  uf.parse_status = 'parsed'
+       AND  uf.logger_serial IS NOT NULL
+       AND  uf.identity_status IS DISTINCT FROM 'needs_confirm'
+       AND  ($1::int IS NULL OR fv.station_id = $1 OR uf.logger_serial = $2)
+       AND  ($3::int IS NULL OR uf.id <> $3)
+     GROUP  BY 1, 2, 3, 4`,
+    [stationId, serial, excludeFileId]
+  );
+  return result.rows;
+}
+
+// Registered logger serial per station (only stations that have one)
+async function getStationSerials() {
+  const result = await pool.query(`SELECT id, serial_no FROM stations WHERE serial_no IS NOT NULL AND serial_no <> ''`);
+  return result.rows;
+}
+
+// Earliest and latest time FDS holds on a stream from files other than this one (null if none)
+async function getStreamRangeExcludingFile(streamId, fileId) {
+  const result = await pool.query(
+    `SELECT MIN(measured_at) AS from_at, MAX(measured_at) AS to_at
+     FROM   raw_measurements WHERE stream_id = $1 AND file_id <> $2`,
+    [streamId, fileId]
+  );
+  const r = result.rows[0];
+  return r?.from_at ? r : null;
+}
+
+// Stored values (from other files) at the given times on a stream
+async function getStoredValuesAt(streamId, fileId, times) {
+  if (!times.length) return [];
+  const result = await pool.query(
+    `SELECT phenomenon_id, measured_at, value_numeric
+     FROM   raw_measurements
+     WHERE  stream_id = $1 AND file_id <> $2
+       AND  measured_at = ANY($3::timestamptz[])
+       AND  value_numeric IS NOT NULL AND is_interference = false`,
+    [streamId, fileId, times]
+  );
+  return result.rows;
+}
+
+// The "serial mismatch" note a file created on its visit (one per visit + serial)
+async function hasSerialMismatchReading(visitId, serial) {
+  const result = await pool.query(
+    `SELECT 1 FROM manual_readings WHERE visit_id = $1 AND reading_type = 'serial_mismatch_detected' AND value_text = $2 LIMIT 1`,
+    [visitId, serial]
+  );
+  return result.rows.length > 0;
+}
+
+// A removed file's "serial mismatch" note goes with it, unless another file on the visit has the same serial
+async function removeSerialMismatchReading(visitId, serial) {
+  if (!serial) return;
+  await pool.query(
+    `DELETE FROM manual_readings
+     WHERE  visit_id = $1 AND reading_type = 'serial_mismatch_detected' AND value_text = $2
+       AND  NOT EXISTS (SELECT 1 FROM uploaded_files WHERE visit_id = $1 AND logger_serial = $2)`,
+    [visitId, serial]
+  );
+}
+
+// Values differ from FDS data: hold the file until someone answers
+async function holdFileForStation(fileId, detail) {
+  await pool.query(
+    `UPDATE uploaded_files SET identity_status = 'needs_confirm', identity_detail = $2 WHERE id = $1`,
+    [fileId, JSON.stringify(detail)]
+  );
+}
+
+// Someone said Yes, it belongs to this station
+async function confirmFileStation(fileId, userId) {
+  const result = await pool.query(
+    `UPDATE uploaded_files
+     SET    identity_status = 'confirmed', identity_confirmed_by = $2, identity_confirmed_at = NOW()
+     WHERE  id = $1 AND identity_status = 'needs_confirm'
+     RETURNING *`,
+    [fileId, userId]
+  );
+  return result.rows[0] || null;
+}
+
+// Parsed files at the same station and stream whose dates overlap this file, oldest upload first
+async function getOverlappingParsedFiles(file, stationId) {
+  if (!stationId || !file.stream_name || !file.date_range_start || !file.date_range_end) return [];
+  const result = await pool.query(
+    `SELECT uf.*
+     FROM   uploaded_files uf
+     JOIN   field_visits fv ON fv.id = uf.visit_id
+     WHERE  fv.station_id = $1
+       AND  uf.id <> $2
+       AND  uf.stream_name = $3
+       AND  uf.parse_status = 'parsed'
+       AND  uf.identity_status IS DISTINCT FROM 'needs_confirm'
+       AND  uf.date_range_start <= $5 AND uf.date_range_end >= $4
+     ORDER  BY uf.uploaded_at, uf.id`,
+    [stationId, file.id, file.stream_name, file.date_range_start, file.date_range_end]
+  );
+  return result.rows;
 }
 
 // stub — used in Phase 2
@@ -1045,8 +1216,27 @@ async function bulkUpdateFlags(updates) {
   );
 }
 
+// A station's results always match its raw data: the calculation replaces all of the station's rows in one
+// transaction, so results from removed files never stay behind (rows = [] clears them).
+async function replaceStationResults(table, stationId, rows, write) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`DELETE FROM ${table} WHERE station_id = $1`, [stationId]);
+    if (rows.length) await write(rows, client);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+const replaceStationRainfall    = (stationId, rows) => replaceStationResults('rainfall', stationId, rows, upsertRainfallRows);
+const replaceStationGroundwater = (stationId, rows) => replaceStationResults('groundwater_levels', stationId, rows, upsertGroundwaterLevels);
+
 // Upsert 5-min rainfall aggregates — recalculated on every processing run
-async function upsertRainfallRows(rows) {
+async function upsertRainfallRows(rows, client = pool) {
   if (!rows.length) return;
   const stationIds        = rows.map(r => r.stationId);
   const streamIds         = rows.map(r => r.streamId);
@@ -1061,7 +1251,7 @@ async function upsertRainfallRows(rows) {
   const nonRainfallCounts = rows.map(r => r.nonRainfallCount);
   const anomalies         = rows.map(r => r.isAnomaly);
 
-  await pool.query(
+  await client.query(
     `INSERT INTO rainfall
        (station_id, stream_id, period_start, rain_mm, tip_count, valid_tips,
         double_tip_count, interfere_count, pseudo_event_count,
@@ -1436,6 +1626,7 @@ async function getFilesWithParseErrors({ technicianId } = {}) {
             u.full_name    AS technician_name,
             fv.technician_id,
             ub.full_name   AS uploaded_by_name,
+            uf.identity_status,
             CASE WHEN uf.parse_status = 'error' THEN 'parse' ELSE 'calculation' END AS error_type
      FROM   uploaded_files uf
      JOIN   field_visits fv ON fv.id = uf.visit_id
@@ -1535,7 +1726,7 @@ async function getDataHandlesForStation(stationId) {
   return result.rows;
 }
 
-async function upsertGroundwaterLevels(rows) {
+async function upsertGroundwaterLevels(rows, client = pool) {
   if (!rows.length) return;
   const stationIds   = rows.map(r => r.stationId);
   const streamIds    = rows.map(r => r.streamId);
@@ -1551,7 +1742,7 @@ async function upsertGroundwaterLevels(rows) {
   const driftOffsets = rows.map(r => r.driftOffsetM      ?? null);
   const levelMAsls   = rows.map(r => r.levelMAsl         ?? null);
 
-  await pool.query(
+  await client.query(
     `INSERT INTO groundwater_levels
        (station_id, stream_id, measured_at,
         level_m_raw, baro_kpa, level_m_comp,
@@ -2393,11 +2584,21 @@ module.exports = {
   getPseudoEventWindows,
   bulkUpdateFlags,
   upsertRainfallRows,
+  replaceStationRainfall,
   getRainfallData,
   getRainfallSummary,
   // Measurements
   bulkInsertMeasurements,
   deleteMeasurementsInRange,
+  getLoggerIdentities,
+  getStationSerials,
+  getStreamRangeExcludingFile,
+  getStoredValuesAt,
+  holdFileForStation,
+  confirmFileStation,
+  getOverlappingParsedFiles,
+  hasSerialMismatchReading,
+  removeSerialMismatchReading,
   getMeasurementsByStream,
   getMeasurementCount,
   // Lookups
@@ -2422,6 +2623,7 @@ module.exports = {
   getDipperAnchorReadings,
   getDataHandlesForStation,
   upsertGroundwaterLevels,
+  replaceStationGroundwater,
   getGroundwaterLevels,
   getBarologgerSeries,
   // Instrument history
@@ -2464,6 +2666,7 @@ module.exports = {
   getCalibrationHistoryForStation,
   // Met data
   getMetData,
+  getStationLoggerPrograms,
   // Column name mappings
   getActiveColumnMappings,
   upsertPendingColumnMapping,

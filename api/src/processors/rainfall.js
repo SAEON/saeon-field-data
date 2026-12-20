@@ -85,6 +85,7 @@ async function processRainfall(stationId) {
 
   if (!tips.length) {
     log.warn('[rainfall] No tips found — nothing to process', { station_id: stationId });
+    await db.replaceStationRainfall(stationId, []);   // no raw data left: no results either
     return { processed: 0, reclassified: 0 };
   }
 
@@ -137,7 +138,7 @@ async function processRainfall(stationId) {
     });
   }
 
-  if (rows.length) await db.upsertRainfallRows(rows);
+  await db.replaceStationRainfall(stationId, rows);
 
   const flagCounts = {};
   for (const [, { flag, reason }] of flagMap) {

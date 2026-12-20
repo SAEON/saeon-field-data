@@ -11,6 +11,7 @@ const path    = require('path');
 const db      = require('../db/queries');
 const { reprocessStation, unlinkIfUnused } = require('../services/stationFiles');
 const gaiaSync = require('../services/gaiaSync');
+const fileIdentity = require('../services/fileIdentity');
 
 // Multer — store in memory so we can hash before writing to disk
 const upload = multer({ storage: multer.memoryStorage() });
@@ -88,8 +89,11 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
   const parseStart = Date.now();
   log.info('[parse] Started', { file_id: fileRecord.id, format, file: fileRecord.original_name });
 
+  let stationId    = null;
+  let clearedRange = null;   // other files' values this read removed (buffer parsers), to bring back if it fails
   try {
     const visit          = await db.getVisitById(visitId);
+    stationId            = visit?.station_id ?? null;
     const phenMap        = await db.getAllPhenomena();
     const activeColMaps  = await db.getActiveColumnMappings();
     log.info('[parse] Station context', { file_id: fileRecord.id, station_id: visit?.station_id, data_family: visit?.data_family });
@@ -97,13 +101,23 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
     // Streaming parsers receive filePath and return { streamName, stream: AsyncGenerator }.
     // Buffer-based parsers (e.g. solonist XML) receive a Buffer and return { streamName, measurements[], metadata }.
     // Both are normalised below into a single async-iterable interface.
+    // A file held by the wrong-station check is only read again after someone says Yes
+    const current = await db.getFileById(fileRecord.id);
+    if (current?.identity_status === 'needs_confirm') {
+      throw new Error(current.parse_error || 'Held: answer "Yes, right station" first.');
+    }
+
     let result;
+    let parserOpts = null;
+    let bufferRows = null;
     if (parser.streaming) {
       const standardNames = Object.fromEntries(Object.keys(phenMap).map(n => [n.toLowerCase(), n]));
-      result = await parser(fileRecord.storage_path, { extraMappings: activeColMaps, standardNames });
+      parserOpts = { extraMappings: activeColMaps, standardNames };
+      result = await parser(fileRecord.storage_path, parserOpts);
     } else {
       const buffer = fs.readFileSync(fileRecord.storage_path);
       const parsed = await parser(buffer);
+      bufferRows = parsed.measurements;
       result = {
         streamName: parsed.streamName || format,
         stream:     (async function* () { yield parsed.measurements; })(),
@@ -127,12 +141,29 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
 
     const streamId = await db.getOrCreateStream(visit.station_id, result.streamName);
 
+    // ── Wrong-station check: values (new uploads and replacements, before any data changes) ──
+    if (opts.checkStation && current?.identity_status !== 'confirmed') {
+      const range = await db.getStreamRangeExcludingFile(streamId, fileRecord.id);
+      if (range) {
+        const rows = bufferRows
+          ? bufferRows
+          : await rowsInRange((await parser(fileRecord.storage_path, parserOpts)).stream, range);
+        const verdict = await fileIdentity.checkOverlap({ streamId, fileId: fileRecord.id, rows });
+        if (verdict.mismatch) {
+          await db.holdFileForStation(fileRecord.id, { ...(current?.identity_detail || {}), values: verdict.detail });
+          log.warn('[parse] Held: values differ from FDS data', { file_id: fileRecord.id, station_id: visit.station_id, ...verdict.detail });
+          throw new Error(verdict.message);
+        }
+      }
+    }
+
     // Clear any previous parse of this file (handles reparse), then clear any
     // overlapping measurements from other files so new data wins on re-upload.
     await db.deleteMeasurementsByFile(fileRecord.id);
     const preMeta = result._metadata || {};
     if (preMeta.date_range_start && preMeta.date_range_end) {
       await db.deleteMeasurementsInRange(streamId, preMeta.date_range_start, preMeta.date_range_end, fileRecord.id);
+      clearedRange = { stream_name: result.streamName, date_range_start: preMeta.date_range_start, date_range_end: preMeta.date_range_end };
     }
 
     // Insert in 20K-row chunks, up to 4 chunks concurrently.
@@ -148,7 +179,10 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
     async function flush(force = false) {
       while (pending.length >= CONCURRENCY || (force && pending.length > 0)) {
         const batch = pending.splice(0, CONCURRENCY);
-        await Promise.all(batch.map(c => db.bulkInsertMeasurements(fileRecord.id, c)));
+        // Wait for every insert of the batch, so none finishes after a failure has cleaned up the file's values
+        const results = await Promise.allSettled(batch.map(c => db.bulkInsertMeasurements(fileRecord.id, c)));
+        const failed  = results.find(r => r.status === 'rejected');
+        if (failed) throw failed.reason;
       }
     }
 
@@ -196,6 +230,11 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
       loggerSerial:        meta.serial              ?? null,
       loggerLaunchedAt:    meta.logger_launched_at  ?? null,
       loggerDownloadedAt:  meta.logger_downloaded_at ?? null,
+      loggerModel:         meta.logger_model        ?? null,
+      loggerOs:            meta.logger_os           ?? null,
+      loggerProgram:       meta.logger_program      ?? null,
+      loggerProgramSig:    meta.logger_program_sig  ?? null,
+      loggerTable:         meta.logger_table        ?? null,
     });
 
     log.info('[parse] Complete', {
@@ -237,7 +276,8 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
     // ── Serial mismatch detection ──────────────────────────────────────────
     if (meta.serial) {
       const station = await db.getStationById(visit.station_id);
-      if (station?.serial_no && station.serial_no !== meta.serial) {
+      if (station?.serial_no && station.serial_no !== meta.serial
+          && !(await db.hasSerialMismatchReading(fileRecord.visit_id, meta.serial))) {
         log.warn('[parse] Datalogger serial mismatch', {
           file_id:           fileRecord.id,
           station_id:        visit.station_id,
@@ -261,12 +301,54 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
   } catch (err) {
     log.error('[parse] Failed', { file_id: fileRecord.id, error: err.message, stack: err.stack?.split('\n')[1]?.trim() });
     await db.updateFileParseError(fileRecord.id, err.message);
+    // A file that could not be read keeps no values: remove what it wrote before failing, and read again the
+    // files whose values it had already removed for its period.
+    const removed = await db.deleteMeasurementsByFile(fileRecord.id).catch(() => 0);
+    if (clearedRange) {
+      await restoreOverlappingFiles({ ...fileRecord, ...clearedRange }, stationId)
+        .catch(e => log.error('[parse] Restore after failure failed', { file_id: fileRecord.id, error: e.message }));
+    }
     // A replacement removed the old file's readings: recalculate even though the new file failed,
     // so derived results no longer include data that is gone.
-    if (opts.reprocessOnFailure) {
+    if (opts.reprocessOnFailure || removed > 0 || clearedRange) {
       db.getVisitById(visitId).then(v => reprocessStation(v))
         .catch(e => log.error('[parse] Reprocess after failure failed', { file_id: fileRecord.id, error: e.message }));
     }
+  }
+}
+
+// Measurements of a (second) read of a streaming file that fall within the stored range. Stops once the
+// file has passed the range (files are in time order) or enough times were found.
+async function rowsInRange(stream, range) {
+  const from = new Date(range.from_at).getTime();
+  const to   = new Date(range.to_at).getTime();
+  const rows = [];
+  const times = new Set();
+  for await (const rowMeasurements of stream) {
+    let past = false;
+    for (const m of rowMeasurements) {
+      const ms = new Date(m.measured_at).getTime();
+      if (ms > to) { past = true; continue; }
+      if (ms < from) continue;
+      rows.push(m);
+      times.add(ms);
+    }
+    if ((past && rows.length) || times.size >= 2000) break;
+  }
+  return rows;
+}
+
+// After a read file is removed, replaced or fails: read the station's other files for the same period again, so
+// values it pushed out come back. Only logger types whose parse removes other files' overlapping values (not
+// streamed) need it.
+async function restoreOverlappingFiles(removedFile, stationId) {
+  let parser;
+  try { parser = require(`../parsers/${formatToModule(removedFile.file_format)}`); } catch { return; }
+  if (parser.streaming) return;
+  const others = await db.getOverlappingParsedFiles(removedFile, stationId);
+  for (const f of others) {
+    log.info('[restore] Re-reading file after a confirmed file was removed', { file_id: f.id, removed_file_id: removedFile.id });
+    await parseInBackground(f, f.visit_id);
   }
 }
 
@@ -320,6 +402,15 @@ router.post('/:id/files', upload.single('file'), async (req, res, next) => {
       return res.status(200).json({ ...existingInVisit, duplicate: true });
     }
 
+    // Wrong-station check (header): refused before anything is stored unless the person said Yes
+    const identity  = await fileIdentity.checkUpload({ format: fileFormat, buffer: req.file.buffer, stationId: visit.station_id });
+    const saidYes   = ['1', 'true'].includes(String(req.body?.confirm_station || ''));
+    if (identity.status === 'mismatch' && !saidYes) {
+      log.warn('[upload] Refused: file may be from another station', { visit_id: visitId, station_id: visit.station_id, file: req.file.originalname, reasons: identity.reasons });
+      return res.status(409).json({ error: identity.message, code: 'station_mismatch', reasons: identity.reasons });
+    }
+    const confirmed = identity.status === 'mismatch';
+
     // Check if the file already exists on disk from a previous visit (same content, different visit)
     const storagePath = await storeFile(fileHash, req.file);
 
@@ -332,7 +423,16 @@ router.post('/:id/files', upload.single('file'), async (req, res, next) => {
       storagePath,
       fileFormat,
       uploadedBy:    req.user.id,
+      identityStatus:      confirmed ? 'confirmed' : identity.status,
+      identityDetail:      { file: identity.file || null, reasons: identity.reasons },
+      identityConfirmedBy: confirmed ? req.user.id : null,
     });
+    if (confirmed) {
+      db.recordAudit({
+        actorId: req.user.id, action: 'file.station_confirmed', targetType: 'file', targetId: fileRecord.id, requestId: req.id,
+        detail: { visit_id: visitId, station_id: visit.station_id, name: fileRecord.original_name, reasons: identity.reasons },
+      });
+    }
 
     log.info('[upload] File accepted', {
       file_id:  fileRecord.id,
@@ -346,7 +446,7 @@ router.post('/:id/files', upload.single('file'), async (req, res, next) => {
     res.status(201).json(fileRecord);
 
     // Kick off background parse (does not block response)
-    setImmediate(() => parseInBackground(fileRecord, visitId));
+    setImmediate(() => parseInBackground(fileRecord, visitId, { checkStation: true }));
     gaiaSync.kick();   // copied to GAIA only once the visit is submitted
   } catch (err) {
     next(err);
@@ -368,6 +468,9 @@ router.post('/:id/reparse', requireRole('technician'), async (req, res, next) =>
     if (hasError(fileRecord) && !(await canResolveErrors(req.user, fileRecord))) {
       return res.status(403).json({ error: NOT_YOURS });
     }
+    if (fileRecord.identity_status === 'needs_confirm') {
+      return res.status(409).json({ error: 'Held: answer "Yes, right station", or remove the file.' });
+    }
 
     // Reset status so background parse will run cleanly
     await db.resetFileToPending(fileRecord.id);
@@ -388,8 +491,9 @@ router.post('/:id/delete', requireRole('technician'), async (req, res, next) => 
   try {
     const fileRecord = await db.getFileById(parseInt(req.params.id, 10));
     if (!fileRecord) return res.status(404).json({ error: 'File not found' });
-    if (hasError(fileRecord) && !(await canResolveErrors(req.user, fileRecord))) {
-      return res.status(403).json({ error: NOT_YOURS });
+    const wasConfirmed = fileRecord.identity_status === 'confirmed';
+    if ((hasError(fileRecord) || wasConfirmed) && !(await canResolveErrors(req.user, fileRecord))) {
+      return res.status(403).json({ error: wasConfirmed ? 'Only the uploader or an admin data manager can remove this file.' : NOT_YOURS });
     }
 
     // A copy already in GAIA is kept there under _superseded/
@@ -402,6 +506,18 @@ router.post('/:id/delete', requireRole('technician'), async (req, res, next) => 
     if (fileRecord.parse_status === 'parsed') {
       db.getVisitById(fileRecord.visit_id).then(v => reprocessStation(v))
         .catch(e => log.error('[delete] Reprocess failed', { file_id: fileRecord.id, error: e.message }));
+    }
+    if (wasConfirmed) {
+      db.recordAudit({
+        actorId: req.user.id, action: 'file.confirmed_removed', targetType: 'file', targetId: fileRecord.id, requestId: req.id,
+        detail: { visit_id: fileRecord.visit_id, name: fileRecord.original_name, hash: fileRecord.file_hash },
+      });
+    }
+    await db.removeSerialMismatchReading(fileRecord.visit_id, fileRecord.logger_serial).catch(() => {});
+    if (fileRecord.parse_status === 'parsed') {
+      db.getVisitById(fileRecord.visit_id)
+        .then(v => restoreOverlappingFiles(fileRecord, v?.station_id))
+        .catch(e => log.error('[delete] Restore failed', { file_id: fileRecord.id, error: e.message }));
     }
 
     res.status(204).end();
@@ -424,7 +540,8 @@ router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
     if (!oldFile) return res.status(404).json({ error: 'File not found' });
     // Rainfall errors are set on every file at the station and usually come from processing, not one
     // bad file: those are retried with Reparse. Only files that could not be read are replaced.
-    if (oldFile.parse_status !== 'error') {
+    const oldConfirmed = oldFile.identity_status === 'confirmed';
+    if (oldFile.parse_status !== 'error' && !oldConfirmed) {
       return res.status(409).json({ error: 'Only files that could not be read can be replaced. Use Reparse for rainfall errors.' });
     }
     if (!(await canResolveErrors(req.user, oldFile))) {
@@ -448,6 +565,15 @@ router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
       return res.status(409).json({ error: `This file is already on the visit as ${sameInVisit.original_name}.` });
     }
 
+    // Wrong-station check on the new file (the file being replaced does not count as history)
+    const identity = await fileIdentity.checkUpload({ format: fileFormat, buffer: req.file.buffer, stationId: visit.station_id, excludeFileId: oldFile.id });
+    const saidYes  = ['1', 'true'].includes(String(req.body?.confirm_station || ''));
+    if (identity.status === 'mismatch' && !saidYes) {
+      log.warn('[replace] Refused: file may be from another station', { old_file_id: oldFile.id, station_id: visit.station_id, reasons: identity.reasons });
+      return res.status(409).json({ error: identity.message, code: 'station_mismatch', reasons: identity.reasons });
+    }
+    const confirmed = identity.status === 'mismatch';
+
     const storagePath = await storeFile(fileHash, req.file);
     const newFile = await db.createUploadedFile({
       visitId:       oldFile.visit_id,
@@ -457,13 +583,23 @@ router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
       storagePath,
       fileFormat,
       uploadedBy:    req.user.id,
+      identityStatus:      confirmed ? 'confirmed' : identity.status,
+      identityDetail:      { file: identity.file || null, reasons: identity.reasons },
+      identityConfirmedBy: confirmed ? req.user.id : null,
     });
+    if (confirmed) {
+      db.recordAudit({
+        actorId: req.user.id, action: 'file.station_confirmed', targetType: 'file', targetId: newFile.id, requestId: req.id,
+        detail: { visit_id: oldFile.visit_id, station_id: visit.station_id, name: newFile.original_name, reasons: identity.reasons },
+      });
+    }
 
     // A copy of the old file already in GAIA moves to _superseded/; the new one continues its name
     await gaiaSync.recordSuperseded(oldFile, 'replaced', { replacedById: newFile.id, userId: req.user.id });
     // CASCADE on file_id FK removes the old file's raw_measurements
     await db.deleteUploadedFile(oldFile.id);
     await unlinkIfUnused(oldFile.storage_path);
+    await db.removeSerialMismatchReading(oldFile.visit_id, oldFile.logger_serial).catch(() => {});
 
     db.recordAudit({
       actorId: req.user.id, action: 'file.replace', targetType: 'file', targetId: newFile.id, requestId: req.id,
@@ -471,6 +607,7 @@ router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
         visit_id: oldFile.visit_id, station_id: visit.station_id,
         old_file_id: oldFile.id, old_name: oldFile.original_name, old_hash: oldFile.file_hash,
         old_error: oldFile.parse_error ?? oldFile.rainfall_error ?? null,
+        old_confirmed_station: oldConfirmed,
         new_name: newFile.original_name, new_hash: fileHash,
       },
     });
@@ -478,8 +615,46 @@ router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
 
     res.status(201).json(newFile);
 
-    setImmediate(() => parseInBackground(newFile, newFile.visit_id, { reprocessOnFailure: true }));
+    setImmediate(async () => {
+      // A file that was read: bring back the values it pushed out before the new file is read
+      if (oldFile.parse_status === 'parsed') {
+        await restoreOverlappingFiles(oldFile, visit.station_id)
+          .catch(e => log.error('[replace] Restore failed', { old_file_id: oldFile.id, error: e.message }));
+      }
+      parseInBackground(newFile, newFile.visit_id, { reprocessOnFailure: true, checkStation: true });
+    });
     gaiaSync.kick();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// =============================================================
+// POST /api/files/:id/confirm-station
+// A file held because its values differ from FDS data: the uploader or an admin data manager says it does
+// belong to this station. Recorded (who, when, audit) and the file is read.
+// =============================================================
+router.post('/:id/confirm-station', async (req, res, next) => {
+  try {
+    const fileRecord = await db.getFileById(parseInt(req.params.id, 10));
+    if (!fileRecord) return res.status(404).json({ error: 'File not found' });
+    if (fileRecord.identity_status !== 'needs_confirm') {
+      return res.status(409).json({ error: 'This file is not waiting for an answer.' });
+    }
+    if (!(await canResolveErrors(req.user, fileRecord))) return res.status(403).json({ error: NOT_YOURS });
+
+    const updated = await db.confirmFileStation(fileRecord.id, req.user.id);
+    if (!updated) return res.status(409).json({ error: 'This file is not waiting for an answer.' });
+    await db.resetFileToPending(fileRecord.id);
+
+    db.recordAudit({
+      actorId: req.user.id, action: 'file.station_confirmed', targetType: 'file', targetId: fileRecord.id, requestId: req.id,
+      detail: { visit_id: fileRecord.visit_id, name: fileRecord.original_name, values: fileRecord.identity_detail?.values ?? null },
+    });
+    log.info('[confirm-station] File confirmed as this station', { file_id: fileRecord.id });
+
+    res.json({ id: fileRecord.id, identity_status: 'confirmed' });
+    setImmediate(() => parseInBackground(updated, updated.visit_id));
   } catch (err) {
     next(err);
   }
@@ -510,3 +685,4 @@ router.get('/:id/download', async (req, res, next) => {
 
 module.exports = router;
 module.exports.parseInBackground = parseInBackground;
+module.exports.restoreOverlappingFiles = restoreOverlappingFiles;

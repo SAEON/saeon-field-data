@@ -277,8 +277,16 @@ router.post('/:id/abandon', async (req, res, next) => {
     for (const f of files) {
       try { await unlinkIfUnused(f.storage_path); } catch { /* ignore */ }
     }
-    // Readings from files that were read are gone: recalculate the station's results
-    if (files.some(f => f.parse_status === 'parsed')) reprocessStation(visit);
+    // Readings from files that were read are gone: bring back other files' values they had replaced, then
+    // recalculate the station's results
+    const parsedFiles = files.filter(f => f.parse_status === 'parsed');
+    if (parsedFiles.length) {
+      const { restoreOverlappingFiles } = require('./files');
+      (async () => {
+        for (const f of parsedFiles) await restoreOverlappingFiles(f, visit.station_id);
+        reprocessStation(visit);
+      })().catch(e => log.error('[visit] Restore after abandon failed', { visit_id: id, error: e.message }));
+    }
 
     log.info('[visit] Draft abandoned', { visit_id: id, files_deleted: files.length });
     res.status(204).end();

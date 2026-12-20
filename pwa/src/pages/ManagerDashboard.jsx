@@ -9,7 +9,7 @@ import ReplaceFileButton from '../components/ReplaceFileButton.jsx';
 import { groupErrors } from '../utils/errorItems.js';
 import { waitForFile } from '../utils/waitForFile.js';
 import { calculationName } from '../utils/calculation.js';
-import { getFilesWithErrors, deleteFile, reparseFile, recalculateStation, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getIgnoredColumnMappings, restoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping, ignoreActiveColumnMapping } from '../services/api.js';
+import { confirmFileStation, getFilesWithErrors, deleteFile, reparseFile, recalculateStation, getPendingColumnMappings, resolveColumnMapping, ignoreColumnMapping, getIgnoredColumnMappings, restoreColumnMapping, getAllPhenomena, getActiveMappings, updateColumnMappingNodes, createPhenomenon, updatePhenomenon, reassignColumnMapping, ignoreActiveColumnMapping } from '../services/api.js';
 import DataTab from './DataTab.jsx';
 import StationRegistry   from './StationRegistry.jsx';
 import HistoryTab        from './HistoryTab.jsx';
@@ -133,6 +133,19 @@ export function ErrorsTab() {
       setReparse(prev => ({ ...prev, [file.id]: 'failed' }));
     } catch (err) {
       setReparse(prev => ({ ...prev, [file.id]: err.message || 'Reparse failed' }));
+    }
+  }
+
+  // A file held because its values differ from FDS data: Yes, it belongs to this station (it is then read)
+  async function handleConfirmStation(file) {
+    setReparse(prev => ({ ...prev, [file.id]: 'running' }));
+    try {
+      await confirmFileStation(file.id);
+      await new Promise(r => setTimeout(r, 4000));   // parsing runs in the background on the server
+      await load(true);
+      setReparse(prev => { const n = { ...prev }; delete n[file.id]; return n; });
+    } catch (err) {
+      setReparse(prev => ({ ...prev, [file.id]: err.message || 'Could not confirm' }));
     }
   }
 
@@ -262,6 +275,19 @@ export function ErrorsTab() {
                     style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
                              background: 'white', color: 'var(--color-text-dark)', border: '1px solid var(--color-border)' }}
                   />
+                  {file.identity_status === 'needs_confirm' ? (
+                  <button
+                    onClick={() => handleConfirmStation(file)}
+                    disabled={reparse[file.id] === 'running'}
+                    title="The file belongs to this station: read it"
+                    className="font-medium shrink-0"
+                    style={{ fontSize: 12, height: 32, padding: '0 12px', borderRadius: 8, lineHeight: 1,
+                             background: 'white', color: 'var(--color-text-dark)', border: '1px solid var(--color-border)',
+                             opacity: reparse[file.id] === 'running' ? 0.6 : 1 }}
+                  >
+                    {reparse[file.id] === 'running' ? 'Reading…' : 'Yes, right station'}
+                  </button>
+                  ) : (
                   <button
                     onClick={() => handleReparse(file)}
                     disabled={reparse[file.id] === 'running'}
@@ -273,6 +299,7 @@ export function ErrorsTab() {
                   >
                     {reparse[file.id] === 'running' ? 'Reparsing…' : '↺ Reparse'}
                   </button>
+                  )}
                   <button
                     onClick={() => setDeleteTarget(file)}
                     className="font-medium shrink-0"

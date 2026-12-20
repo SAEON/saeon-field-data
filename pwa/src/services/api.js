@@ -112,6 +112,16 @@ export function getStationById(id) {
   return cachedGet(`station:${id}`, noCopy => request(`/api/stations/${id}`, { bypassLink: noCopy }));
 }
 
+// Loggers seen at every station, kept on the device so the upload screen can ask before uploading a file
+// that may be from another station (also offline)
+export function getLoggerIdentities() {
+  return cachedGet('logger-identities', noCopy => request('/api/stations/logger-identities', { bypassLink: noCopy }));
+}
+
+export function getStationLoggerPrograms(id) {
+  return request(`/api/stations/${id}/logger-programs`);
+}
+
 export function getStationCoverage(id) {
   return request(`/api/stations/${id}/coverage`);
 }
@@ -209,9 +219,11 @@ export function abandonVisit(visitId) {
 // ── Files ──────────────────────────────────────────────────────────────────
 
 // Logger files can be several MB on a weak link: allow ~20 KB/s (min 60 s, max 10 min) instead of the flat 30 s.
-export function uploadFile(visitId, file, signal) {
+// confirmStation: the person said Yes, this file belongs to this station (sent after the wrong-station question)
+export function uploadFile(visitId, file, signal, { confirmStation = false } = {}) {
   const form = new FormData();
   form.append('file', file);
+  if (confirmStation) form.append('confirm_station', '1');
   const timeoutMs = Math.min(10 * 60 * 1000, Math.max(60 * 1000, Math.ceil((file.size || 0) / 20000) * 1000));
   return request(`/api/visits/${visitId}/files`, {
     method: 'POST',
@@ -230,11 +242,17 @@ export function reparseFile(fileId) {
 }
 
 // Swap a file that has errors for the corrected one. Same upload timeout as uploadFile.
-export function replaceFile(fileId, file) {
+export function replaceFile(fileId, file, { confirmStation = false } = {}) {
   const form = new FormData();
   form.append('file', file);
+  if (confirmStation) form.append('confirm_station', '1');
   const timeoutMs = Math.min(10 * 60 * 1000, Math.max(60 * 1000, Math.ceil((file.size || 0) / 20000) * 1000));
   return request(`/api/files/${fileId}/replace`, { method: 'POST', body: form, timeoutMs });
+}
+
+// A file held because its values differ from FDS data: Yes, it belongs to this station
+export function confirmFileStation(fileId) {
+  return request(`/api/files/${fileId}/confirm-station`, { method: 'POST' });
 }
 
 export function deleteFile(fileId) {
@@ -514,6 +532,7 @@ export async function prefetchAllStations(stations) {
   if (prefetching || !Array.isArray(stations) || stations.length === 0) return;
   if (!(await ensureLink())) return;          // nothing can be saved without a usable connection
   prefetching = true;
+  getLoggerIdentities().catch(() => {});   // for the wrong-station question offline
   try {
     const due = stations.filter(s => {
       try { return Date.now() - Number(localStorage.getItem(`fds_prefetched_${s.id}`) || 0) > PREFETCH_MS; }
