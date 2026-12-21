@@ -447,6 +447,15 @@ async function getStationLoggerPrograms(stationId) {
   return result.rows;
 }
 
+// Files on a visit with where they are stored (file limit and logger table checks)
+async function getVisitFileHeads(visitId) {
+  const result = await pool.query(
+    `SELECT id, original_name, file_format, storage_path FROM uploaded_files WHERE visit_id = $1 ORDER BY id`,
+    [visitId]
+  );
+  return result.rows;
+}
+
 async function getVisitFiles(visitId) {
   const result = await pool.query(
     `SELECT uf.id, uf.original_name, uf.file_format, uf.parse_status, uf.parse_error,
@@ -938,6 +947,25 @@ async function deleteMeasurementsInRange(streamId, from, to, excludeFileId) {
        AND file_id != $4`,
     [streamId, from, to, excludeFileId]
   );
+}
+
+// When two files contain the same reading (same logger table, measurement and time), keep only the copy from the
+// file uploaded last. Readings repeated inside one file, like two rain tips in the same minute, are all kept.
+async function removeOverlappedValues(fileId, streamId, from, to) {
+  const result = await pool.query(
+    `DELETE FROM raw_measurements r
+     USING  raw_measurements o, uploaded_files fr, uploaded_files fo
+     WHERE  r.stream_id = $2 AND o.stream_id = $2
+       AND  r.measured_at BETWEEN $3 AND $4
+       AND  o.measured_at = r.measured_at
+       AND  o.phenomenon_id = r.phenomenon_id
+       AND  r.file_id <> o.file_id
+       AND  (r.file_id = $1 OR o.file_id = $1)
+       AND  fr.id = r.file_id AND fo.id = o.file_id
+       AND  (fr.uploaded_at, fr.id) < (fo.uploaded_at, fo.id)`,
+    [fileId, streamId, from, to]
+  );
+  return result.rowCount;
 }
 
 // =============================================================
@@ -2247,12 +2275,12 @@ async function getCalibrationChecksForVisit(visitId) {
 }
 
 async function getMetData(stationId, { from, to, phenomena, resolution }) {
-  const isRaw = resolution === 'raw';
-  if (isRaw) {
-    const result = await pool.query(`
-      SELECT rm.measured_at AS period,
-             p.name         AS phenomenon,
-             rm.value_numeric AS value
+  // A station can log one phenomenon in several tables (e.g. five-minute and hourly). Within each SA hour use one
+  // table per phenomenon, the one with the most values, so tables are never mixed and totals never counted twice.
+  const picked = `
+    WITH v AS (
+      SELECT rm.stream_id, rm.measured_at, rm.value_numeric, p.name AS phenomenon,
+             date_trunc('hour', rm.measured_at, 'Africa/Johannesburg') AS hr
       FROM   raw_measurements rm
       JOIN   station_data_streams sds ON sds.id = rm.stream_id
       JOIN   phenomena p              ON p.id   = rm.phenomenon_id
@@ -2260,24 +2288,36 @@ async function getMetData(stationId, { from, to, phenomena, resolution }) {
         AND  p.name = ANY($2)
         AND  rm.measured_at >= $3
         AND  rm.measured_at <= $4
-      ORDER  BY rm.measured_at
+    ),
+    per_hour AS (
+      SELECT phenomenon, hr, stream_id, COUNT(*) AS n,
+             SUM(COUNT(*)) OVER (PARTITION BY phenomenon, stream_id) AS n_all
+      FROM   v GROUP BY phenomenon, hr, stream_id
+    ),
+    pick AS (
+      SELECT DISTINCT ON (phenomenon, hr) phenomenon, hr, stream_id
+      FROM   per_hour
+      ORDER  BY phenomenon, hr, n DESC, n_all DESC, stream_id
+    ),
+    chosen AS (
+      SELECT v.* FROM v JOIN pick USING (phenomenon, hr, stream_id)
+    )`;
+  if (resolution === 'raw') {
+    const result = await pool.query(`${picked}
+      SELECT measured_at AS period, phenomenon, value_numeric AS value
+      FROM   chosen
+      ORDER  BY measured_at
     `, [stationId, phenomena, from, to]);
     return result.rows;
   }
-  const result = await pool.query(`
-    SELECT date_trunc($5, rm.measured_at, 'Africa/Johannesburg') AS period,   -- SA days, whatever the server's time zone
-           p.name                          AS phenomenon,
-           CASE WHEN p.name = 'rain_tot'
-                THEN SUM(rm.value_numeric)
-                ELSE AVG(rm.value_numeric) END AS value
-    FROM   raw_measurements rm
-    JOIN   station_data_streams sds ON sds.id = rm.stream_id
-    JOIN   phenomena p              ON p.id   = rm.phenomenon_id
-    WHERE  sds.station_id = $1
-      AND  p.name = ANY($2)
-      AND  rm.measured_at >= $3
-      AND  rm.measured_at <= $4
-    GROUP  BY period, p.name
+  const result = await pool.query(`${picked}
+    SELECT date_trunc($5, measured_at, 'Africa/Johannesburg') AS period,   -- SA days, whatever the server's time zone
+           phenomenon,
+           CASE WHEN phenomenon = 'rain_tot'
+                THEN SUM(value_numeric)
+                ELSE AVG(value_numeric) END AS value
+    FROM   chosen
+    GROUP  BY period, phenomenon
     ORDER  BY period
   `, [stationId, phenomena, from, to, resolution]);
   return result.rows;
@@ -2590,6 +2630,7 @@ module.exports = {
   // Measurements
   bulkInsertMeasurements,
   deleteMeasurementsInRange,
+  removeOverlappedValues,
   getLoggerIdentities,
   getStationSerials,
   getStreamRangeExcludingFile,
@@ -2607,6 +2648,7 @@ module.exports = {
   getPhenomenonByName,
   getAllPhenomena,
   getOrCreateStream,
+  getVisitFileHeads,
   // Users
   getUserById,
   getUserByEmail,

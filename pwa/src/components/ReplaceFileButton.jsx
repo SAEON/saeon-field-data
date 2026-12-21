@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { replaceFile } from '../services/api.js';
 import { MISMATCH_LEAD } from '../utils/fileIdentity.js';
+import { HEAD_BYTES, checkTable } from '../utils/loggerTable.js';
 
 // File picker filter per station type; the server enforces the same rule.
 const ACCEPT = { met: '.dat,.csv', rainfall: '.csv', groundwater: '.xle' };
@@ -25,13 +26,19 @@ export default function ReplaceFileButton({ file, family, onReplaced, className,
 
   function choose() { input.current?.click(); }
 
-  function handlePick(e) {
+  async function handlePick(e) {
     const f = e.target.files?.[0];
     e.target.value = '';   // allow choosing the same name again
     if (!f) return;
     setError(null);
     setAskStation(null);
     setPicked(f);
+    // Campbell .dat and STOM .csv files: only five-minute, 10-minute, hourly and daily tables (the server checks the same again)
+    if (['dat', 'csv'].includes(f.name.split('.').pop().toLowerCase())) {
+      const head  = await f.slice(0, HEAD_BYTES).text().catch(() => null);
+      const table = head == null ? null : checkTable(f.name, head, f.size > HEAD_BYTES);
+      if (table && !table.ok) setError(table.message);
+    }
   }
 
   function close() {

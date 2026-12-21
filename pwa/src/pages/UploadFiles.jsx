@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { reparseFile, deleteFile, getVisit, getStationCoverage, isTransientError, getLoggerIdentities, confirmFileStation } from '../services/api.js';
 import { checkPickedFile, MISMATCH_LEAD } from '../utils/fileIdentity.js';
+import { checkPickedFiles } from '../utils/pickedFiles.js';
+import NoticeSheet from '../components/NoticeSheet.jsx';
 import { queueUpload, cancelUpload, retryUpload } from '../services/uploadQueue.js';
 import { failureLabel, failureHint, retryTitle } from '../utils/fileFailure.js';
 import { enqueueOp, flushOutbox } from '../services/outbox.js';
@@ -299,6 +301,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
   const [coverageEnd,     setCoverageEnd]     = useState(null);
   const [pendingPreviews, setPendingPreviews] = useState(null); // [{ raw, preview }] awaiting confirm
   const [rejectedFiles,   setRejectedFiles]   = useState([]);   // file names blocked upfront
+  const [notice,          setNotice]          = useState(null); // why picked files cannot be added
   const [offline,         setOffline]         = useState(!navigator.onLine);
   const fileInputRef   = useRef(null);
   const pollTimers     = useRef({});   // localId → timeout handle
@@ -394,12 +397,20 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
     }
     setRejectedFiles(rejected.map(f => f.name));
     if (accepted.length === 0) return;
+    // File limit per visit, and only five-minute, 10-minute, hourly and daily logger tables (one of each)
+    const { allowed, problems } = await checkPickedFiles(accepted, {
+      family:  dataFamily,
+      already: files.length,
+      known:   files.filter(f => f.step).map(f => ({ name: f.name, step: f.step })),
+    });
+    if (problems.length) setNotice(problems);
+    if (allowed.length === 0) return;
     const identities = await getLoggerIdentities().catch(() => null);   // saved copy when offline
-    const previews = await Promise.all(accepted.map(async raw => {
+    const previews = await Promise.all(allowed.map(async ({ raw, step }) => {
       const ext = raw.name.split('.').pop().toLowerCase();
       const preview = ext === 'csv' ? await previewHoboCSV(raw) : null;
       const station = await checkPickedFile(raw, stationId, identities).catch(() => null);
-      return { raw, preview, station };
+      return { raw, preview, station, step };
     }));
     setPendingPreviews(previews);
   }
@@ -408,10 +419,11 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
   function confirmPreviews() {
     if (!pendingPreviews) return;
     const stamp = Date.now();
-    const added = pendingPreviews.map(({ raw }, i) => ({
+    const added = pendingPreviews.map(({ raw, step }, i) => ({
       localId:    `${stamp}-${i}`,
       name:       raw.name,
       size:       raw.size,
+      step,
       parseState: 'queued',
       dbId:       null,
       dateRange:  null,
@@ -888,6 +900,8 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
           </div>
         </div>
       )}
+
+      {notice && <NoticeSheet title="File not added" lines={notice} onClose={() => setNotice(null)} />}
 
       {/* ── Delete confirmation sheet ───────────────────────────── */}
       {pendingDeleteFile && (

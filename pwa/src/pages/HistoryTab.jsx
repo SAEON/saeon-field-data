@@ -12,6 +12,8 @@ import {
   deleteFile, confirmFileStation,
 } from '../services/api.js';
 import { MISMATCH_LEAD } from '../utils/fileIdentity.js';
+import { checkPickedFiles } from '../utils/pickedFiles.js';
+import NoticeSheet from '../components/NoticeSheet.jsx';
 import { parseMaintType, maintFieldLabel, maintValueLabel } from '../utils/sensorMaintenance.js';
 import { sensorName } from '../utils/sensorIdentity.js';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -316,15 +318,42 @@ function AssignStationSheet({ station, technicians, onClose, onAssigned }) {
 
 // ── Add-file sheet (nested inside detail sheet) ───────────────────────────────
 
-function AddFileSheet({ visit, onClose }) {
+function AddFileSheet({ visit, onClose, onVisit }) {
   const [files,    setFiles]    = useState([]);
   const [dragging, setDragging] = useState(false);
+  const [notice,   setNotice]   = useState(null);   // why picked files cannot be added
   const inputRef = useRef(null);
+  const closed   = useRef(false);
+  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
+
+  function setState(localId, parseState) {
+    setFiles(prev => prev.map(x => x.localId === localId ? { ...x, parseState } : x));
+  }
+
+  // Follow the file until the server has finished reading it, so the row shows the real outcome
+  async function follow(localId, fileId) {
+    const { outcome } = await waitForFile({
+      visitId: visit.id, fileId, family: visit.data_family, onUpdate: onVisit, isCancelled: () => closed.current,
+    });
+    if (outcome === 'ok')      setState(localId, 'parsed');
+    if (outcome === 'failed')  setState(localId, 'error');
+    if (outcome === 'timeout') setState(localId, 'slow');   // still going on the server: let the sheet close
+  }
 
   async function addFiles(fileList) {
-    const added = Array.from(fileList).map((raw, i) => ({
+    // File limit per visit, and only five-minute, 10-minute, hourly and daily logger tables (one of each).
+    // Files on the visit, plus files sent from this sheet that the visit does not list yet.
+    const listed  = new Set((visit.files || []).map(f => f.id));
+    const sending = files.filter(f => !f.uploadFailed && !f.refused && !(f.fileId && listed.has(f.fileId)));
+    const { allowed, problems } = await checkPickedFiles(Array.from(fileList), {
+      family:  visit.data_family,
+      already: listed.size + sending.length,
+      known:   files.filter(f => f.step && !f.uploadFailed && !f.refused).map(f => ({ name: f.name, step: f.step })),
+    });
+    if (problems.length) setNotice(problems);
+    const added = allowed.map(({ raw, step }, i) => ({
       localId: `${Date.now()}-${i}`,
-      name: raw.name, raw,
+      name: raw.name, raw, step,
       parseState: 'uploading',
     }));
     setFiles(prev => [...prev, ...added]);
@@ -333,12 +362,18 @@ function AddFileSheet({ visit, onClose }) {
 
   async function send(f, confirmStation = false) {
     try {
-      await uploadFile(visit.id, f.raw, undefined, { confirmStation });
-      setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'pending', askStation: null } : x));
+      const created = await uploadFile(visit.id, f.raw, undefined, { confirmStation });
+      setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'pending', askStation: null, fileId: created?.id } : x));
+      if (created?.id) follow(f.localId, created.id);
     } catch (err) {
       // The file may be from another station: ask before uploading it
       if (err?.status === 409 && String(err.message || '').startsWith(MISMATCH_LEAD)) {
         setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'ask', askStation: err.message } : x));
+        return;
+      }
+      // Refused by the server (file limit, logger table): show why
+      if (err?.status === 400) {
+        setFiles(prev => prev.map(x => x.localId === f.localId ? { ...x, parseState: 'error', refused: err.message } : x));
         return;
       }
       // Never reached the server (offline, or refused): the file has to be added again
@@ -354,7 +389,7 @@ function AddFileSheet({ visit, onClose }) {
     setFiles(prev => prev.filter(x => x.localId !== f.localId));
   }
 
-  const allDone = files.length > 0 && files.every(f => f.parseState !== 'uploading' && f.parseState !== 'ask');
+  const allDone = files.length > 0 && files.every(f => !['uploading', 'ask', 'pending'].includes(f.parseState));
 
   return (
     <div className="back-sheet-overlay">
@@ -395,6 +430,11 @@ function AddFileSheet({ visit, onClose }) {
                 className="flex-1 h-9 border-[1.5px] border-border rounded-lg bg-white text-text-med text-[12px] font-medium">Cancel</button>
             </div>
           </div>
+        ) : f.refused ? (
+          <div key={f.localId} className="py-2" style={{ borderBottom: '1px solid var(--color-surface-dark)' }}>
+            <div className="text-[12px] font-medium text-text-dark truncate">{f.name}</div>
+            <div className="mt-1 text-[11px] font-medium text-error">⚠ {f.refused}</div>
+          </div>
         ) : (
           <div key={f.localId} className="flex items-center justify-between py-2"
             style={{ borderBottom: '1px solid var(--color-surface-dark)' }}>
@@ -402,11 +442,12 @@ function AddFileSheet({ visit, onClose }) {
             <span className={`text-[11px] font-medium shrink-0 ${
               f.parseState === 'parsed'  ? 'text-success' :
               f.parseState === 'error'   ? 'text-error'   :
-              f.parseState === 'pending' ? 'text-warning'  : 'text-blue'
+              f.parseState === 'pending' || f.parseState === 'slow' ? 'text-warning' : 'text-blue'
             }`}>
               {f.parseState === 'uploading' ? 'Uploading…'
                : f.parseState === 'pending' ? 'Processing…'
-               : f.parseState === 'parsed'  ? '✓ Done'
+               : f.parseState === 'slow'    ? 'Still processing'
+               : f.parseState === 'parsed'  ? 'Done'
                : f.uploadFailed             ? '⚠ Upload failed. Add it again'
                : '⚠ Parse failed'}
             </span>
@@ -416,6 +457,7 @@ function AddFileSheet({ visit, onClose }) {
           {allDone ? 'Done' : 'Close'}
         </button>
       </div>
+      {notice && <NoticeSheet title="File not added" lines={notice} onClose={() => setNotice(null)} />}
     </div>
   );
 }
@@ -509,7 +551,7 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
 
   // After a replace: show the new file straight away, then keep its status current until the server has finished with it.
   const closed = useRef(false);
-  useEffect(() => () => { closed.current = true; }, []);
+  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
   function followReplacement(created) {
     getVisit(visitId).then(setVisit).catch(() => {});
     waitForFile({ visitId, fileId: created.id, family: visit?.data_family, onUpdate: setVisit, isCancelled: () => closed.current });
@@ -905,7 +947,7 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
       </div>
 
       {showAdd && (
-        <AddFileSheet visit={visit} onClose={() => setShowAdd(false)} />
+        <AddFileSheet visit={visit} onClose={() => setShowAdd(false)} onVisit={setVisit} />
       )}
 
       {assignOpen && (
@@ -986,7 +1028,7 @@ function VisitRow({ v, showWho, onOpen }) {
   const unusualCondition = condition && condition.toLowerCase() !== 'good';
   const details = [
     showWho ? (v.technician_name || 'Unknown') : null,
-    v.file_count > 0 ? `${v.file_count} file${v.file_count !== 1 ? 's' : ''}` : 'no files',
+    v.file_count > 0 ? `${v.file_count} file${v.file_count !== 1 ? 's' : ''}` : 'no file',
     `${v.reading_count} reading${v.reading_count !== 1 ? 's' : ''}`,
   ].filter(Boolean).join(' · ');
   const warnings = [

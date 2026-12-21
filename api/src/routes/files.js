@@ -12,6 +12,7 @@ const db      = require('../db/queries');
 const { reprocessStation, unlinkIfUnused } = require('../services/stationFiles');
 const gaiaSync = require('../services/gaiaSync');
 const fileIdentity = require('../services/fileIdentity');
+const loggerTable  = require('../services/loggerTable');
 
 // Multer — store in memory so we can hash before writing to disk
 const upload = multer({ storage: multer.memoryStorage() });
@@ -50,6 +51,39 @@ async function storeFile(fileHash, file) {
   const storagePath = buildStoragePath(fileHash, file.originalname, new Date());
   fs.writeFileSync(storagePath, file.buffer);
   return storagePath;
+}
+
+// Start of a stored file as text; cut: the file is longer than what was read
+function readStoredHead(storagePath) {
+  const fd = fs.openSync(storagePath, 'r');
+  try {
+    const buf = Buffer.alloc(loggerTable.HEAD_BYTES);
+    const n   = fs.readSync(fd, buf, 0, buf.length, 0);
+    return { text: buf.toString('utf8', 0, n), cut: n === buf.length };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// May this file be added to the visit? Checks the number of files on the visit and, for Campbell and STOM files, that
+// it is a five-minute, 10-minute, hourly or daily table the visit does not already have. Returns null, or { code, message }.
+async function checkVisitSlot({ visit, fileName, buffer, format, replacingId = null }) {
+  const others = (await db.getVisitFileHeads(visit.id)).filter(f => f.id !== replacingId);
+  if (replacingId == null && others.length >= loggerTable.maxFilesFor(visit.data_family)) {
+    return { code: 'file_limit', message: loggerTable.fileLimitMessage(visit.data_family, others.length) };
+  }
+  const TABLE_FORMATS = ['campbell_toa5', 'saeon_stom'];
+  if (!TABLE_FORMATS.includes(format)) return null;
+  const table = loggerTable.checkTable(fileName, buffer.subarray(0, loggerTable.HEAD_BYTES).toString('utf8'), buffer.length > loggerTable.HEAD_BYTES);
+  if (!table.ok) return { code: 'table_not_allowed', message: table.message };
+  for (const f of others) {
+    if (!TABLE_FORMATS.includes(f.file_format) || !f.storage_path) continue;
+    let step = null;
+    try { const head = readStoredHead(f.storage_path); step = loggerTable.readTable(head.text, head.cut)?.step ?? null; }
+    catch { /* stored copy not readable: not compared */ }
+    if (step === table.step) return { code: 'table_repeated', message: loggerTable.sameTableMessage(step, f.original_name) };
+  }
+  return null;
 }
 
 // Logger file types a replacement may have, per station type (matches the upload screen).
@@ -175,6 +209,8 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
     let dateRangeStart = null;
     let dateRangeEnd   = null;
     let recordCount    = 0;
+    let valuesFrom     = null;   // first and last time of every value written, for the overlap step below
+    let valuesTo       = null;
 
     async function flush(force = false) {
       while (pending.length >= CONCURRENCY || (force && pending.length > 0)) {
@@ -191,6 +227,8 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
         const phenomenon = phenMap[m.phenomenon_name];
         if (!phenomenon) continue;
 
+        if (!valuesFrom || m.measured_at < valuesFrom) valuesFrom = m.measured_at;
+        if (!valuesTo   || m.measured_at > valuesTo)   valuesTo   = m.measured_at;
         if (!m.is_interference) {
           recordCount++;
           if (!dateRangeStart || m.measured_at < dateRangeStart) dateRangeStart = m.measured_at;
@@ -214,6 +252,12 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
     }
     if (chunk.length > 0) pending.push(chunk);
     await flush(true);
+
+    // Streamed files are added next to what is stored: where another file holds the same logger table, phenomenon
+    // and time, keep only the value of the file uploaded last (so a reread of an older file never takes over)
+    if (parser.streaming && valuesFrom) {
+      await db.removeOverlappedValues(fileRecord.id, streamId, valuesFrom, valuesTo);
+    }
 
     // Use parser-provided metadata when available (buffer-based parsers); otherwise use tracked values.
     const meta           = result._metadata || {};
@@ -293,6 +337,8 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
           recordedAt:   new Date().toISOString(),
           notes:        `File serial ${meta.serial} does not match registered ${station.serial_no}`,
         });
+        // The file may have been removed while it was being read: then its note goes too
+        if (!(await db.getFileById(fileRecord.id))) await db.removeSerialMismatchReading(fileRecord.visit_id, meta.serial);
       }
     }
 
@@ -339,17 +385,23 @@ async function rowsInRange(stream, range) {
 }
 
 // After a read file is removed, replaced or fails: read the station's other files for the same period again, so
-// values it pushed out come back. Only logger types whose parse removes other files' overlapping values (not
-// streamed) need it.
+// values it pushed out come back.
 async function restoreOverlappingFiles(removedFile, stationId) {
   let parser;
   try { parser = require(`../parsers/${formatToModule(removedFile.file_format)}`); } catch { return; }
-  if (parser.streaming) return;
-  const others = await db.getOverlappingParsedFiles(removedFile, stationId);
+  let others = await db.getOverlappingParsedFiles(removedFile, stationId);
+  // A streamed file only took over values of files uploaded before it
+  if (parser.streaming) others = others.filter(f => uploadedBefore(f, removedFile));
   for (const f of others) {
-    log.info('[restore] Re-reading file after a confirmed file was removed', { file_id: f.id, removed_file_id: removedFile.id });
+    log.info('[restore] Re-reading file after a file was removed', { file_id: f.id, removed_file_id: removedFile.id });
     await parseInBackground(f, f.visit_id);
   }
+}
+
+function uploadedBefore(a, b) {
+  const ta = new Date(a.uploaded_at).getTime();
+  const tb = new Date(b.uploaded_at).getTime();
+  return ta < tb || (ta === tb && a.id < b.id);
 }
 
 function formatToModule(format) {
@@ -400,6 +452,13 @@ router.post('/:id/files', upload.single('file'), async (req, res, next) => {
     const existingInVisit = await db.getFileByHashAndVisit(fileHash, visitId);
     if (existingInVisit) {
       return res.status(200).json({ ...existingInVisit, duplicate: true });
+    }
+
+    // File limit per visit and the logger table check: refused before anything is stored
+    const slot = await checkVisitSlot({ visit, fileName: req.file.originalname, buffer: req.file.buffer, format: fileFormat });
+    if (slot) {
+      log.warn('[upload] Refused', { visit_id: visitId, file: req.file.originalname, code: slot.code });
+      return res.status(400).json({ error: slot.message, code: slot.code });
     }
 
     // Wrong-station check (header): refused before anything is stored unless the person said Yes
@@ -563,6 +622,13 @@ router.post('/:id/replace', upload.single('file'), async (req, res, next) => {
     const sameInVisit = await db.getFileByHashAndVisit(fileHash, oldFile.visit_id);
     if (sameInVisit) {
       return res.status(409).json({ error: `This file is already on the visit as ${sameInVisit.original_name}.` });
+    }
+
+    // Logger table check (the file being replaced does not count)
+    const slot = await checkVisitSlot({ visit, fileName: req.file.originalname, buffer: req.file.buffer, format: fileFormat, replacingId: oldFile.id });
+    if (slot) {
+      log.warn('[replace] Refused', { old_file_id: oldFile.id, file: req.file.originalname, code: slot.code });
+      return res.status(400).json({ error: slot.message, code: slot.code });
     }
 
     // Wrong-station check on the new file (the file being replaced does not count as history)
