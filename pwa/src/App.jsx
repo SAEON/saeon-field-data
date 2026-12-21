@@ -24,7 +24,7 @@ import HistoryTab     from './pages/HistoryTab.jsx';
 import DataTab from './pages/DataTab.jsx';
 import LeadDashboard    from './pages/LeadDashboard.jsx';
 import { track } from './services/telemetry.js';
-import ManagerDashboard, { ErrorsTab } from './pages/ManagerDashboard.jsx';
+import ManagerDashboard, { ErrorsTab, PhenoStandardPanel } from './pages/ManagerDashboard.jsx';
 import StreamPicker from './pages/StreamPicker.jsx';
 import HeaderTitle from './components/HeaderTitle.jsx';
 import { StreamProvider, useStream } from './stream/StreamContext.jsx';
@@ -41,6 +41,7 @@ const TABS = [
   { id: 'history',  icon: '≡', label: 'History'  },
   { id: 'data',     icon: '≀', label: 'Data'     },
   { id: 'errors',   icon: '⚠', label: 'Errors'   },
+  { id: 'pheno',    icon: '⌗', label: 'Pheno'    },
 ];
 
 // "Home" nav button: back to the home page, where the monitoring stream is chosen
@@ -828,7 +829,9 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
     );
   }
 
-  const visibleTabs = embedded ? TABS.filter(t => t.id !== 'data' && t.id !== 'errors') : TABS;
+  // Embedded (lead and manager dashboards): those have their own Data, Errors and Pheno tabs
+  const visibleTabs = embedded ? TABS.filter(t => !['data', 'errors', 'pheno'].includes(t.id)) : TABS;
+  const goToColumns = onGoToColumns || (() => setActiveTab('pheno'));
 
   return (
     <div className={embedded ? 'flex flex-col flex-1 overflow-hidden' : 'flex flex-col min-h-dvh app-layout'}>
@@ -968,7 +971,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
                     setFiles={setVisitFiles}
                     dataFamily={draftVisit.station.data_family}
                     loggerUnavailable={loggerUnavailable}
-                    onGoToColumns={onGoToColumns}
+                    onGoToColumns={goToColumns}
                     onUnmappedDetected={onUnmappedDetected}
                   />
                 )}
@@ -1001,7 +1004,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
                     : canSubmit       ? 'Review & submit visit →'
                     : !detailsDone    ? 'Complete site notes →'
                     : !readingsDone   ? 'Complete manual readings →'
-                    : hasUnmappedFiles ? 'Map unknown column names before submitting'
+                    : hasUnmappedFiles ? 'Match columns in Pheno first'
                     : 'Upload a logger file →'}
                 </button>
               </div>
@@ -1042,7 +1045,7 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
         <div className="flex flex-col flex-1 overflow-hidden">
           <AppBar title="Visit History" />
           <main className="flex-1 flex flex-col overflow-hidden w-full max-w-[var(--max-width)] mx-auto">
-            <HistoryTab initialVisitId={landing?.visitId ?? null} />
+            <HistoryTab initialVisitId={landing?.visitId ?? null} onGoToColumns={goToColumns} />
           </main>
         </div>
       )}
@@ -1052,6 +1055,9 @@ export function FieldApp({ onExit, embedded = false, onGoToColumns, onUnmappedDe
 
       {/* ── Errors tab (own stations; resolve only files you uploaded) ─ */}
       {activeTab === 'errors' && <ErrorsTab />}
+
+      {/* ── Pheno tab (match or ignore column names from your own uploads; no adding or editing) ─ */}
+      {activeTab === 'pheno' && <PhenoStandardPanel onGoToField={() => setActiveTab('visit')} />}
 
       {/* ── Bottom nav (always visible) ─────────────────────────────── */}
       <BottomNav

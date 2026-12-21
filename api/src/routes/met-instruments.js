@@ -575,7 +575,8 @@ router.get('/column-mappings/active', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.post('/column-mappings/:id/nodes', async (req, res, next) => {
+// Nodes on an active mapping: data managers only (others see them read-only)
+router.post('/column-mappings/:id/nodes', requireRole('data_manager'), async (req, res, next) => {
   try {
     const id   = parseInt(req.params.id, 10);
     const { arid = false, efteon = false, fynbos = false, gfw = false, ndlovu = false } = req.body;

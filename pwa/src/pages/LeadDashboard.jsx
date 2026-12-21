@@ -6,7 +6,7 @@ import { getStations, getStationRainfallSummary } from '../services/api.js';
 import RainfallDataTable from '../components/RainfallDataTable.jsx';
 import StationRegistry from './StationRegistry.jsx';
 import HistoryTab      from './HistoryTab.jsx';
-import { ErrorsTab }   from './ManagerDashboard.jsx';
+import { ErrorsTab, PhenoStandardPanel } from './ManagerDashboard.jsx';
 import { FieldApp, HomeNavButton } from '../App.jsx';
 import DataTab from './DataTab.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
@@ -18,6 +18,7 @@ const TABS = [
   { id: 'stations', label: 'Stations', icon: '◉' },
   { id: 'data',     label: 'Data',     icon: '≀' },
   { id: 'errors',   label: 'Errors',   icon: '⚠' },
+  { id: 'pheno',    label: 'Pheno',    icon: '⌗' },
   { id: 'field',    label: 'Field',    icon: '⊕' },
 ];
 
@@ -188,7 +189,7 @@ export default function LeadDashboard() {
             <ProfileButton />
           </header>
           <div className="flex-1 flex flex-col overflow-hidden w-full max-w-[var(--max-width)] mx-auto">
-            <HistoryTab defaultScope="all" initialStatus={landing?.status ?? 'all'} initialVisitId={landing?.visitId ?? null} />
+            <HistoryTab defaultScope="all" initialStatus={landing?.status ?? 'all'} initialVisitId={landing?.visitId ?? null} onGoToColumns={() => setActiveTab('pheno')} />
           </div>
         </div>
       )}
@@ -196,7 +197,8 @@ export default function LeadDashboard() {
       {/* Rain gauges keep the lead's rainfall overview (with reprocessing); other streams use the data viewer */}
       {activeTab === 'data'     && (family === 'rainfall' ? <RainfallOverview /> : <DataTab />)}
       {activeTab === 'errors'   && <ErrorsTab />}
-      {activeTab === 'field'    && <FieldApp embedded={true} onLanding={() => setActiveTab('history')} />}
+      {activeTab === 'pheno'    && <PhenoStandardPanel onGoToField={() => setActiveTab('field')} />}
+      {activeTab === 'field'    && <FieldApp embedded={true} onLanding={() => setActiveTab('history')} onGoToColumns={() => setActiveTab('pheno')} />}
       <LeadNav activeTab={activeTab} setActiveTab={setActiveTab} />
     </div>
   );

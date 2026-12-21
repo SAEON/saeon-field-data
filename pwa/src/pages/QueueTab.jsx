@@ -9,6 +9,7 @@ import { opLabel, opDetail } from '../utils/queueLabels.js';
 import { discardOp, flushOutbox } from '../services/outbox.js';
 import { retryUpload } from '../services/uploadQueue.js';
 import { uploadFailed, failureLabel, failureHint, retryTitle } from '../utils/fileFailure.js';
+import { unmappedText } from '../utils/unmappedColumns.js';
 
 // ── Lookup tables ─────────────────────────────────────────────────────────────
 
@@ -74,6 +75,7 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
               dateRange:          `${fmtDate(dbFile.date_range_start)} — ${fmtDate(dbFile.date_range_end)}`,
               records:            dbFile.record_count,
               hasUnmappedColumns: dbFile.has_unmapped_columns ?? false,
+              unmappedNames:      dbFile.unmapped_names ?? [],
             });
           } else if (dbFile.parse_status === 'error') {
             patchFile(local.localId, { parseState: 'error' });
@@ -240,7 +242,7 @@ export default function QueueTab({ visitId, files, setFiles, onGoToFiles, statio
                               className="text-[10px] font-medium mt-1 rounded px-1.5 py-0.5"
                               style={{ background: '#FFF8E1', color: '#F57F17', border: '1px solid #F57F1733' }}
                             >
-                              Unknown column names detected — your Data Manager needs to map them
+                              {unmappedText(file.unmappedNames)}
                             </div>
                           )}
                         </div>

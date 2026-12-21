@@ -371,13 +371,14 @@ function NodeToggle({ label, active, onChange }) {
 
 const AM_PAGE_SIZES = [25, 50, 100];
 
-function NodeCheck({ active, onChange }) {
+function NodeCheck({ active, onChange, readOnly = false }) {
   return (
     <button
-      onClick={() => onChange(!active)}
-      title={active ? 'Remove node' : 'Assign node'}
+      onClick={readOnly ? undefined : () => onChange(!active)}
+      disabled={readOnly}
+      title={readOnly ? undefined : active ? 'Remove node' : 'Assign node'}
       style={{
-        width: 18, height: 18, borderRadius: 4, cursor: 'pointer',
+        width: 18, height: 18, borderRadius: 4, cursor: readOnly ? 'default' : 'pointer',
         border: `1.5px solid ${active ? 'var(--color-navy)' : 'var(--color-border)'}`,
         background: active ? 'var(--color-navy)' : 'transparent',
         display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
@@ -413,7 +414,8 @@ function downloadCSV(rows) {
   URL.revokeObjectURL(a.href);
 }
 
-function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nodeEdits, saving, phenomena, onReassign, onIgnore }) {
+// canEdit: data managers change nodes, reassign and ignore; others see the table read-only
+function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nodeEdits, saving, phenomena, onReassign, onIgnore, canEdit = true }) {
   const [search,   setSearch]   = useState('');
   const [family,   setFamily]   = useState('all');
   const [nodeFilter, setNodeFilter] = useState('all');
@@ -610,11 +612,12 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                             <NodeCheck
                               active={getNodeState(row, n)}
                               onChange={v => onNodeChange(row, n, v)}
+                              readOnly={!canEdit}
                             />
                           </td>
                         ))}
                         <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
-                          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                          {canEdit && <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                             {isDirty && (
                               <button
                                 disabled={isSaving}
@@ -641,7 +644,7 @@ function ActiveMappingsTable({ rows, onNodeChange, onNodeSave, getNodeState, nod
                                 border: '1px solid #C62828',
                                 cursor: 'pointer' }}
                             >Ignore</button>
-                          </div>
+                          </div>}
                         </td>
                       </tr>
                       {isIgnoring && (
@@ -1270,7 +1273,7 @@ function PhenomenaTable({ rows, onAdd, onEdit, canManage }) {
   );
 }
 
-function PhenoStandardPanel({ onCountChange, onGoToField }) {
+export function PhenoStandardPanel({ onCountChange, onGoToField }) {
   const user = useAuth();
   const hasDraft = useHasDraft(user?.id);
   const [panelTab,   setPanelTab]   = useState('phenomena');
@@ -1459,7 +1462,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
             )}
             {pending.length === 0 && (
               <div style={{ textAlign: 'center', paddingTop: 40, fontSize: 13, color: 'var(--color-text-light)' }}>
-                {user?.isAdmin ? 'All column names are recognised' : 'No unrecognised column names from your uploads'}
+                All columns recognised
               </div>
             )}
             {pending.map(row => {
@@ -1640,6 +1643,7 @@ function PhenoStandardPanel({ onCountChange, onGoToField }) {
             phenomena={phenomena}
             onReassign={updated => setActive(a => a.map(r => r.id === updated.id ? { ...r, phenomenon_name: updated.phenomenon_name, phenomenon_id: updated.phenomenon_id } : r))}
             onIgnore={id => setActive(a => a.filter(r => r.id !== id))}
+            canEdit={user?.role === 'data_manager'}
           />
         )}
 

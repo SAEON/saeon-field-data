@@ -19,6 +19,7 @@ import { sensorName } from '../utils/sensorIdentity.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
 import BackButton from '../components/BackButton.jsx';
+import { unmappedText } from '../utils/unmappedColumns.js';
 
 const ADD_FILE_WINDOW_DAYS = 7;
 
@@ -695,9 +696,9 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
               {hasUnmapped && (
                 onGoToColumns ? (
                   <button onClick={() => { onGoToColumns(); onClose(); }} className="detail-link-btn p-0 text-left">
-                    ⚠ Unrecognised column names in a logger file. Match them in Pheno →
+                    ⚠ Columns not recognised. Match in Pheno →
                   </button>
-                ) : <div>⚠ Unrecognised column names in a logger file. A data manager will match them.</div>
+                ) : <div>⚠ Columns not recognised.</div>
               )}
             </div>
           )}
@@ -899,11 +900,11 @@ function VisitDetailSheet({ visitId, onClose, technicians = [], onGoToColumns, o
                         {/* Only the uploader or an admin data manager sees this file's names in Pheno, so only they get the link */}
                         {f.has_unmapped_columns && onGoToColumns && canResolve && (
                           <button onClick={() => { onGoToColumns(); onClose(); }} className="detail-link-btn p-0 mt-0.5 text-[11px]">
-                            Unrecognised column names: match them in Pheno →
+                            {unmappedText(f.unmapped_names)}. Match in Pheno →
                           </button>
                         )}
                         {f.has_unmapped_columns && onGoToColumns && !canResolve && (
-                          <div className="text-[11px] text-text-light mt-0.5">Unrecognised column names</div>
+                          <div className="text-[11px] text-text-light mt-0.5">{unmappedText(f.unmapped_names)}</div>
                         )}
                       </div>
                       <div className="flex flex-col items-end gap-1 shrink-0">

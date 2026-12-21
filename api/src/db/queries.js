@@ -468,7 +468,13 @@ async function getVisitFiles(visitId) {
             prev.logger_program     AS prev_program,
             prev.logger_program_sig AS prev_program_sig,
             (prev.id IS NOT NULL AND (prev.logger_program     IS DISTINCT FROM uf.logger_program
-                                   OR prev.logger_program_sig IS DISTINCT FROM uf.logger_program_sig)) AS program_changed
+                                   OR prev.logger_program_sig IS DISTINCT FROM uf.logger_program_sig)) AS program_changed,
+            -- Column names in this file still waiting to be matched in Pheno
+            ARRAY(SELECT cnm.raw_name FROM column_name_mappings cnm
+                   WHERE cnm.status = 'pending'
+                     AND (cnm.source_file_id = uf.id
+                          OR EXISTS (SELECT 1 FROM column_mapping_files cmf WHERE cmf.mapping_id = cnm.id AND cmf.file_id = uf.id))
+                   ORDER BY cnm.raw_name) AS unmapped_names
      FROM   uploaded_files uf
      JOIN   field_visits fv ON fv.id = uf.visit_id
      LEFT JOIN users ub ON ub.id = uf.uploaded_by

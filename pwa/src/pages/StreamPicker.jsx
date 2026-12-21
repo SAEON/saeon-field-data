@@ -347,8 +347,8 @@ export default function StreamPicker() {
   if (oversight.unmapped.length > 0) {
     attention.push({
       key: 'unmapped',
-      title: `${plural(oversight.unmapped.length, 'unrecognised column name')} waiting`,
-      detail: 'Match them to a standard phenomenon in Pheno so their data is read.',
+      title: `${plural(oversight.unmapped.length, 'column')} not recognised`,
+      detail: 'Match them in Pheno so their data is read.',
       action: 'Open Pheno',
       onAction: () => chooseStream(queueStream.id, { tab: 'columns' }),
     });

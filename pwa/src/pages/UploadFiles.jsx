@@ -3,6 +3,7 @@ import { reparseFile, deleteFile, getVisit, getStationCoverage, isTransientError
 import { checkPickedFile, MISMATCH_LEAD } from '../utils/fileIdentity.js';
 import { checkPickedFiles } from '../utils/pickedFiles.js';
 import NoticeSheet from '../components/NoticeSheet.jsx';
+import { unmappedText } from '../utils/unmappedColumns.js';
 import { queueUpload, cancelUpload, retryUpload } from '../services/uploadQueue.js';
 import { failureLabel, failureHint, retryTitle } from '../utils/fileFailure.js';
 import { enqueueOp, flushOutbox } from '../services/outbox.js';
@@ -371,6 +372,7 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
           hasOverlap:         dbFile.has_overlap  ?? false,
           overlapDays:        dbFile.overlap_days ?? null,
           hasUnmappedColumns: hasUnmapped,
+          unmappedNames:      dbFile.unmapped_names ?? [],
           parseError:         null,
         });
         if (hasUnmapped) onUnmappedDetected?.();
@@ -835,14 +837,14 @@ export default function UploadFiles({ visitId, stationId, files, setFiles, dataF
                           className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-left cursor-pointer w-full"
                           style={{ background: '#FFF8E1', color: '#F57F17', border: '1px solid #F57F1733' }}
                         >
-                          Unknown column names detected — click here to map
+                          {unmappedText(file.unmappedNames)}. Match in Pheno →
                         </button>
                       ) : (
                         <div
                           className="mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
                           style={{ background: '#FFF8E1', color: '#F57F17', border: '1px solid #F57F1733' }}
                         >
-                          Unknown column names detected — your Data Manager needs to map them
+                          {unmappedText(file.unmappedNames)}
                         </div>
                       )
                     )}
