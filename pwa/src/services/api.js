@@ -469,6 +469,42 @@ export function decommissionSensor(stationId, sensorId, effectiveTo = null) {
     : { method: 'POST' });
 }
 
+// Fix a wrongly entered sensor number (only while nothing is recorded against the sensor)
+export function correctSensor(stationId, sensorId, { serial_no, asset_no }) {
+  return request(`/api/stations/${stationId}/sensors/${sensorId}/edit`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serial_no, asset_no }),
+  });
+}
+
+// Remove a sensor added by mistake (only while nothing is recorded against it)
+export function removeSensor(stationId, sensorId) {
+  return request(`/api/stations/${stationId}/sensors/${sensorId}/remove`, { method: 'POST' });
+}
+
+// The station's registered datalogger, and whether its number can still be corrected
+// Save a stored logger file to the device (signed-in session; errors come back as a message)
+export async function downloadStoredFile(fileId, name) {
+  const res = await fetch(`${BASE}/api/files/${fileId}/download`, { credentials: 'include' });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error || `Download failed (${res.status})`);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: name || `file_${fileId}` });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export function getStationLogger(stationId) {
+  return request(`/api/stations/${stationId}/logger`);
+}
+
+export function correctStationLogger(stationId, { serial_no, asset_no }) {
+  return request(`/api/stations/${stationId}/logger/correct`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serial_no, asset_no }),
+  });
+}
+
 export function assignSensor(stationId, data) {
   return request(`/api/stations/${stationId}/sensors`, {
     method: 'POST',
@@ -630,6 +666,25 @@ export function ignoreActiveColumnMapping(id) {
 
 export function getAnalytics(section, days = 30) {
   return request(`/api/analytics/${section}?days=${days}`, { slowOk: true });   // reports can take a while on the server
+}
+
+export function getOversightIssues(days = 365) {
+  return request(`/api/analytics/oversight/issues?days=${days}`, { slowOk: true });
+}
+
+export function getOversightCompare(family = 'met', days = 365) {
+  return request(`/api/analytics/oversight/compare?family=${family}&days=${days}`, { slowOk: true });
+}
+
+export function getOversightContext({ station, from, to, focus, visit }) {
+  const q = new URLSearchParams({ station, from, to });
+  if (focus) q.set('focus', focus);
+  if (visit) q.set('visit', visit);
+  return request(`/api/analytics/oversight/context?${q}`, { slowOk: true });
+}
+
+export function getOversightStation(stationId, days = 365) {
+  return request(`/api/analytics/oversight/stations/${stationId}?days=${days}`, { slowOk: true });
 }
 
 export function getAnalyticsAudit(limit = 100) {

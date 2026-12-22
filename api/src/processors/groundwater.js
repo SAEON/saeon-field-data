@@ -12,6 +12,7 @@ const BARO_NA_MAX = 5;     // max baro gap in consecutive sample intervals befor
 
 // Drift correction window parameters (gw_driffter settings)
 const DRIFT_RNG_MAX = 24;  // max non-null values to collect per window side
+const ANCHOR_MAX_GAP_MS = 6 * 3600 * 1000;   // a dipper reading is used only with logger data within 6 h of it (same as Oversight)
 
 // ─── Math helpers ─────────────────────────────────────────────────────────────
 
@@ -213,6 +214,11 @@ function applyDriftCorrection(rows, anchors, station) {
     for (let i = 0; i < rows.length; i++) {
       const diff = Math.abs(new Date(rows[i].measuredAt).getTime() - anchorMs);
       if (diff < minDiff) { minDiff = diff; anchorIdx = i; }
+    }
+    // No logger data near the dipper reading: it cannot tie the logger to the water level
+    if (minDiff > ANCHOR_MAX_GAP_MS) {
+      log.warn('[gw] Dipper reading skipped: no logger data within 6 h', { station_id: station.id, dipper_at: anchor.recorded_at, nearest_hours: Math.round(minDiff / 3600000) });
+      continue;
     }
 
     // Three window estimates per anchor (lead = left, center = both, trail = right)

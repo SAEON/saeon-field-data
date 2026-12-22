@@ -146,7 +146,7 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
     let bufferRows = null;
     if (parser.streaming) {
       const standardNames = Object.fromEntries(Object.keys(phenMap).map(n => [n.toLowerCase(), n]));
-      parserOpts = { extraMappings: activeColMaps, standardNames };
+      parserOpts = { extraMappings: activeColMaps, standardNames, phenomena: phenMap };
       result = await parser(fileRecord.storage_path, parserOpts);
     } else {
       const buffer = fs.readFileSync(fileRecord.storage_path);
@@ -167,7 +167,7 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
       if (fileIsBaro !== stationIsBaro) {
         throw new Error(
           fileIsBaro
-            ? 'File is from a barologger (pressure in psi/kPa) but this station is not marked as a barologger.'
+            ? 'File is from a barologger (air pressure) but this station is not marked as a barologger.'
             : 'File is from a level logger (depth in metres) but this station is marked as a barologger.'
         );
       }
@@ -289,6 +289,10 @@ async function parseInBackground(fileRecord, visitId, opts = {}) {
       to:         resolvedEnd,
       ms:         Date.now() - parseStart,
     });
+
+    if (meta.unitConversions?.length) {
+      log.info('[parse] Pressure converted to the FDS unit', { file_id: fileRecord.id, columns: meta.unitConversions });
+    }
 
     // ── Flag unmapped columns ─────────────────────────────────────────────────
     // Every unrecognised name is recorded (and linked to this file). Names someone chose to ignore stay ignored

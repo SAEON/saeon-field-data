@@ -60,7 +60,11 @@ function decide(file, station, known) {
   const here     = same.filter(k => k.station_id === station.id).sort(latestFirst);
   const reasons  = [];
 
-  if (bySerial.length && bySerial[0].station_id !== station.id) {
+  // The station's registered logger (e.g. a logger swap recorded at a visit) is never "another station"
+  const registered = station.serial_no && String(station.serial_no).trim() === String(file.serial);
+  if (registered) {
+    // no reason to hold it
+  } else if (bySerial.length && bySerial[0].station_id !== station.id) {
     reasons.push(`Logger ${describe(file.serial, file.label)} was last used at ${bySerial[0].station_name}.`);
   } else if (!bySerial.length) {
     if (here.length) {

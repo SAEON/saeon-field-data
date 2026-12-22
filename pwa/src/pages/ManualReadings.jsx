@@ -1112,10 +1112,12 @@ function GroundwaterForm({ saved, onSave, onDelete, stationId }) {
   function ex(type) { return saved.find(r => r.reading_type === type); }
 
   const [stationCasingHt, setStationCasingHt] = useState(null);
+  const [wellDepth, setWellDepth] = useState(null);
   useEffect(() => {
     if (stationId) getStationById(stationId).then(s => {
       const ht = s?.casing_ht_m ?? null;
       setStationCasingHt(ht);
+      setWellDepth(s?.well_depth_m != null ? Number(s.well_depth_m) + Number(ht ?? 0) : null);
       if (ht != null && !ex('casing_ht_verification')) setCasingVerify(String(ht));
     }).catch(() => {});
   }, [stationId]);
@@ -1202,8 +1204,11 @@ function GroundwaterForm({ saved, onSave, onDelete, stationId }) {
     }
   }
 
+  // Measured from the top of the casing, so it can't be more than the well depth plus the casing
+  const tooDeep = !noDipper && wellDepth != null && dipperDepth !== '' && parseFloat(dipperDepth) > wellDepth;
+
   // The dipper reading goes with a download; other purposes need only the work done and the site condition
-  const canSave = !locked && loggerActs.size > 0 && !!siteCond
+  const canSave = !locked && !tooDeep && loggerActs.size > 0 && !!siteCond
     && (!isRoutine([...loggerActs]) || (noDipper ? !!noDipperWhy.trim() : (!!dipperDepth && !!dipperTime)))
     && (!isDownload || !!fileDownloaded);
 
@@ -1299,6 +1304,7 @@ function GroundwaterForm({ saved, onSave, onDelete, stationId }) {
                 className={`field-input ${dipperTime ? 'field-input--active' : ''}`}
                 style={{ height: 36 }} />
             </div>
+            {tooDeep && <p className="w-full text-[11px] text-error">Deeper than the well ({wellDepth.toFixed(2)} m). Check the reading.</p>}
           </div>
         )}
       </div>
@@ -2002,9 +2008,85 @@ function MetSensorConfirmationSection({ stationId, visitId, saved, locked, onSav
   );
 }
 
+// ── Datalogger change (met) ───────────────────────────────────────────────────
+// A new logger at the station is recorded here, at the visit, so the date of the change and the old serial are kept.
+function DataloggerChangeCard({ stationId, visitId, locked }) {
+  const [current, setCurrent] = useState(null);   // registered logger serial
+  const [savedHere, setSavedHere] = useState(null);   // logger recorded at this visit
+  const [open, setOpen] = useState(false);
+  const [serial, setSerial] = useState('');
+  const [asset, setAsset] = useState('');
+  const [state, setState] = useState('idle');
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!stationId) return;
+    getStationById(stationId).then(st => setCurrent(st?.serial_no || st?.asset_no || '')).catch(() => setCurrent(''));
+    getInstrumentHistory(stationId).then(h => {
+      const here = (h || []).find(r => r.instrument_type === 'datalogger' && Number(r.visit_id) === Number(visitId));
+      if (here) setSavedHere(here.serial_no || here.asset_no);
+    }).catch(() => {});
+  }, [stationId, visitId]);
+
+  async function save() {
+    setState('saving'); setError(null);
+    try {
+      await saveInstrument(visitId, stationId, {
+        instrument_type: 'datalogger', serial_no: serial.trim() || null, asset_no: asset.trim() || null,
+        mm_per_tip: null, visit_id: visitId, notes: 'Logger changed during visit',
+      });
+      setSavedHere(serial.trim() || asset.trim()); setOpen(false); setState('idle');
+    } catch (err) {
+      if (err?.offline) { setSavedHere(serial.trim() || asset.trim()); setOpen(false); setState('queued'); return; }
+      setError(err.message); setState('error');
+    }
+  }
+
+  const canSave = state !== 'saving' && (serial.trim() || asset.trim());
+  return (
+    <div className="form-card">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="font-bold text-text-dark" style={{ fontSize: 13 }}>Datalogger</div>
+          <div className="text-text-light" style={{ fontSize: 11 }}>
+            {savedHere ? `Changed to S/N ${savedHere}${state === 'queued' ? ' · sends when online' : ''}` : current ? `S/N ${current}` : 'No logger registered'}
+          </div>
+        </div>
+        {savedHere ? <span className="font-medium text-success" style={{ fontSize: 11 }}>✓ Changed</span>
+          : !locked && !open && (
+            <button onClick={() => setOpen(true)} className="px-3 h-8 rounded-lg text-[11px] font-medium bg-surface-dark text-text-dark border-none">
+              Logger changed
+            </button>
+          )}
+      </div>
+      {open && (
+        <div className="flex flex-col gap-2 mt-2">
+          <input type="text" value={serial} onChange={e => setSerial(e.target.value)} placeholder="New logger serial number"
+            className={`field-input w-full ${serial ? 'field-input--active' : ''}`} style={{ height: 36 }} />
+          <input type="text" value={asset} onChange={e => setAsset(e.target.value)} placeholder="Asset number (if no serial)"
+            className={`field-input w-full ${asset ? 'field-input--active' : ''}`} style={{ height: 36 }} />
+          {error && <div className="text-[11px] text-error">{error}</div>}
+          <div className="flex gap-2">
+            <button onClick={() => { setOpen(false); setError(null); }} className="px-3 h-8 rounded-lg text-[11px] font-medium bg-surface-dark text-text-light border-none">Cancel</button>
+            <button onClick={save} disabled={!canSave} className="flex-1 h-8 rounded-lg text-[11px] font-medium border-none text-white"
+              style={{ background: canSave ? 'var(--color-navy)' : '#BDBDBD' }}>{state === 'saving' ? 'Saving…' : 'Save change'}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Calibration check card ────────────────────────────────────────────────────
 
 const PARAM_UNIT = { temperature: '°C', humidity: '%', pressure: ' hPa' };
+// Errors rounded to 6 decimals, as the API stores them (872 − 872.1 is −0.1), so pass/fail matches at the tolerance edge
+const round6 = v => Math.round(v * 1e6) / 1e6;
+// Pressure is typed in hPa; outside this range it is a typo or another unit (a kPa value is 10 times smaller)
+function pressureReadingError(n) {
+  if (n == null || (n >= 500 && n <= 1100)) return null;
+  return `Pressure is in hPa (500–1100).${n >= 50 && n <= 110 ? ` ${n} looks like kPa: enter ${Number((n * 10).toFixed(2))}.` : ''}`;
+}
 
 function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, existingCheck, previousOffset = 0 }) {
   // the kit used last time for this parameter on this device, if it is still on offer
@@ -2031,7 +2113,7 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
 
   const tsNum = tsReading     !== '' ? Number(tsReading)     : null;
   const snNum = sensorReading !== '' ? Number(sensorReading) : null;
-  const asFoundError = tsNum != null && snNum != null ? tsNum - snNum : null;
+  const asFoundError = tsNum != null && snNum != null ? round6(tsNum - snNum) : null;
   const phase1HasReadings = !!tsId && tsNum != null && snNum != null;
   const phase1Pass =
     asFoundError == null ? null
@@ -2040,7 +2122,7 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
 
   const postNum   = postCalReading !== '' ? Number(postCalReading) : null;
   const verifyNum = verifyReading  !== '' ? Number(verifyReading)  : null;
-  const asLeftError = verifyNum != null && postNum != null ? verifyNum - postNum : null;
+  const asLeftError = verifyNum != null && postNum != null ? round6(verifyNum - postNum) : null;
   const phase2Complete = postNum != null && verifyNum != null;
   const phase2Pass =
     asLeftError == null ? null
@@ -2051,7 +2133,10 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
     hasReadings: phase1HasReadings, phase1Pass, choice,
     offsetEntered: offsetApplied !== '', phase2Complete, phase2Pass, remarks,
   });
-  const canSave   = !savedCheck && saveState !== 'saving' && decision.canSave;
+  const pressureMsg = parameter === 'pressure'
+    ? [tsNum, snNum, postNum, verifyNum].map(pressureReadingError).find(Boolean) ?? null
+    : null;
+  const canSave   = !savedCheck && saveState !== 'saving' && decision.canSave && !pressureMsg;
   const saveLabel = savedCheck ? '✓ Saved' : saveState === 'saving' ? 'Saving…' : decision.label;
   const showOffsetBlock = choice === 'offset';
 
@@ -2196,6 +2281,8 @@ function CalibrationCheckCard({ card, transferStandards, visitId, onSaved, exist
           />
         </div>
       </div>
+
+      {pressureMsg && <div className="text-[11px] text-error mb-2">{pressureMsg}</div>}
 
       {asFoundError != null && (
         <div className="flex items-center mb-2 text-[11px] text-text-light">
@@ -2883,6 +2970,9 @@ export default function ManualReadings({ visitId, stationId, dataFamily, isBarol
               sensorScope={sensorScope}
               onScopeChange={onScopeChange}
             />
+          )}
+          {metActs.has('instrument_change') && (
+            <DataloggerChangeCard key="datalogger" stationId={stationId} visitId={visitId} locked={locked} />
           )}
           {metActs.has('maintenance') && (!metActs.has('instrument_change') || sensorConfirmationDone) && (
             <MetSensorMaintenanceSection

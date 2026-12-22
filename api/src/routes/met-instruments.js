@@ -6,7 +6,16 @@ const { requireAuth, requireRole, requireAdmin } = require('../middleware/auth')
 const { parseInBackground } = require('./files');
 
 const VALID_PARAMETERS = new Set(['temperature', 'humidity', 'pressure']);
+// Calibration pressure is typed in hPa; outside this range it is a typo or another unit (a kPa value is 10 times smaller)
+const PRESSURE_HPA_RANGE = [500, 1100];
+function pressureReadingError(n) {
+  if (n == null || (n >= PRESSURE_HPA_RANGE[0] && n <= PRESSURE_HPA_RANGE[1])) return null;
+  const hint = n >= 50 && n <= 110 ? ` ${n} looks like kPa: enter ${Number((n * 10).toFixed(2))}.` : '';
+  return `Pressure is in hPa (${PRESSURE_HPA_RANGE[0]}–${PRESSURE_HPA_RANGE[1]}).${hint}`;
+}
 const CALIBRATION_ACTIONS = new Set(['passed', 'offset_applied', 'raw_kept', 'replace_sensor']);
+// Errors are rounded to 6 decimals before they are compared or stored: 872 − 872.1 is −0.1, not −0.10000000000002274
+const round6 = v => Math.round(v * 1e6) / 1e6;
 
 router.use(requireAuth);
 
@@ -174,6 +183,61 @@ router.post('/stations/:id/sensors', async (req, res, next) => {
   }
 });
 
+// Correct a wrongly entered serial or asset number. Only while nothing is recorded against the sensor:
+// after that the sensor is changed by a swap at a station visit, so its history is kept.
+router.post('/stations/:id/sensors/:sensorId/edit', async (req, res, next) => {
+  try {
+    const stationId = parseInt(req.params.id, 10);
+    const sensorId  = parseInt(req.params.sensorId, 10);
+    const sensor    = await db.getStationSensorById(sensorId);
+    if (!sensor || sensor.station_id !== stationId || sensor.effective_to) {
+      return res.status(404).json({ error: 'Sensor not found or already retired' });
+    }
+    const clean = v => (typeof v === 'string' && v.trim()) ? v.trim() : null;
+    const serial_no = clean(req.body?.serial_no);
+    const asset_no  = clean(req.body?.asset_no);
+    const typeRow   = await db.getMetInstrumentTypeById(sensor.instrument_type_id);
+    if (!serial_no && !asset_no && !(sensor.position_label && typeRow && !typeRow.serial_expected)) {
+      return res.status(400).json({ error: 'A serial number or an asset number is required' });
+    }
+    if (await db.sensorHasRecords(sensorId)) {
+      return res.status(409).json({ error: 'Checks or readings are recorded against this sensor, so its number cannot be changed here. Record a sensor swap at a station visit instead.' });
+    }
+    const row = await db.updateSensorIdentity(sensorId, { serialNo: serial_no, assetNo: asset_no });
+    if (!row) return res.status(404).json({ error: 'Sensor not found or already retired' });
+    db.recordAudit({ actorId: req.user?.id, action: 'sensor.correct', targetType: 'station_sensor', targetId: sensorId, requestId: req.id,
+      detail: { station_id: stationId, from: { serial_no: sensor.serial_no, asset_no: sensor.asset_no }, to: { serial_no, asset_no } } });
+    res.json(row);
+  } catch (err) {
+    if (err.code === '23505' && /station_sensors_active_(serial|asset)_uq/.test(err.constraint || err.message || '')) {
+      const what = /asset/.test(err.constraint || err.message) ? 'asset number' : 'serial number';
+      return res.status(409).json({ error: `Another sensor of this model with that ${what} is already deployed. Check the number.` });
+    }
+    next(err);
+  }
+});
+
+// Remove a sensor added by mistake. Only while nothing is recorded against it; otherwise retire it.
+router.post('/stations/:id/sensors/:sensorId/remove', async (req, res, next) => {
+  try {
+    const stationId = parseInt(req.params.id, 10);
+    const sensorId  = parseInt(req.params.sensorId, 10);
+    const sensor    = await db.getStationSensorById(sensorId);
+    if (!sensor || sensor.station_id !== stationId) return res.status(404).json({ error: 'Sensor not found' });
+    const row = await db.removeUnusedSensor(sensorId, stationId);
+    if (!row) {
+      return res.status(409).json({ error: 'Checks or readings are recorded against this sensor, so it cannot be removed. Retire it instead.' });
+    }
+    db.recordAudit({ actorId: req.user?.id, action: 'sensor.remove', targetType: 'station_sensor', targetId: sensorId, requestId: req.id,
+      detail: { station_id: stationId, instrument_type_id: row.instrument_type_id, serial_no: row.serial_no, asset_no: row.asset_no,
+                position_label: row.position_label, effective_from: row.effective_from, effective_to: row.effective_to } });
+    res.json({ removed: sensorId });
+  } catch (err) {
+    if (err.code === '23503') return res.status(409).json({ error: 'Checks or readings are recorded against this sensor, so it cannot be removed. Retire it instead.' });
+    next(err);
+  }
+});
+
 // Body (optional): { effective_to: 'YYYY-MM-DD' } — the date the sensor came off. Without it the sensor is
 // retired now (a field visit). With it, past changes can be recorded when setting up a station's history.
 router.post('/stations/:id/sensors/:sensorId/decommission', async (req, res, next) => {
@@ -278,6 +342,13 @@ router.post('/visits/:id/calibration-checks', async (req, res, next) => {
       const n = toNum(v);
       if (n !== null && !Number.isFinite(n)) return res.status(400).json({ error: `${name} must be a number` });
     }
+    // Pressure readings are hPa, an air pressure any station can have
+    if (parameter === 'pressure') {
+      for (const v of [transfer_std_reading, sensor_reading, station_reading_post_cal, transfer_std_verification_reading]) {
+        const msg = pressureReadingError(toNum(v));
+        if (msg) return res.status(400).json({ error: msg });
+      }
+    }
     if (req.body.action_taken != null && !CALIBRATION_ACTIONS.has(req.body.action_taken)) {
       return res.status(400).json({ error: 'action_taken must be passed, offset_applied, raw_kept or replace_sensor' });
     }
@@ -300,7 +371,7 @@ router.post('/visits/:id/calibration-checks', async (req, res, next) => {
     const tReading = toNum(transfer_std_reading);
     const sReading = toNum(sensor_reading);
 
-    const asFoundError     = (tReading != null && sReading != null) ? tReading - sReading : null;
+    const asFoundError     = (tReading != null && sReading != null) ? round6(tReading - sReading) : null;
     const withinTolerance  = (asFoundError != null && tolerance != null)
       ? Math.abs(asFoundError) <= tolerance
       : null;
@@ -326,7 +397,7 @@ router.post('/visits/:id/calibration-checks', async (req, res, next) => {
 
     const offsetBefore = await db.getOffsetInEffect(parseInt(station_sensor_id, 10), parameter, performedAt);
 
-    const asLeftError              = (verifyReading != null && postCalReading != null) ? verifyReading - postCalReading : null;
+    const asLeftError              = (verifyReading != null && postCalReading != null) ? round6(verifyReading - postCalReading) : null;
     const postCalWithinTolerance   = (asLeftError != null && tolerance != null)
       ? Math.abs(asLeftError) <= tolerance
       : null;

@@ -1,6 +1,7 @@
 'use strict';
 const readline = require('readline');
 const fs       = require('fs');
+const { pressureConversion, conversionNotes, numberOrNull } = require('../services/units');
 
 const PHEN_NAME_MAP = {
   'airtc_avg':        'temp_air_avg',
@@ -142,7 +143,7 @@ async function readToa5Header(filePath) {
   return (row0[0] || '').trim().toUpperCase() === 'TOA5' ? headerFromRow0(row0) : null;
 }
 
-module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}, standardNames = {} } = {}) {
+module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}, standardNames = {}, phenomena = null } = {}) {
   const headerLines = await readFirstNLines(filePath, 4);
   if (headerLines.length < 4) throw new Error('TOA5 file too short — expected at least 4 header lines');
 
@@ -169,11 +170,15 @@ module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}
       uz_units:   (row2[i] || '').trim() || null,
       uz_measure: (row3[i] || '').trim() || null,
     });
+    const unit = (row2[i] || '').trim();
     cols.push({
       index:   i,
-      unit:    (row2[i] || '').trim(),
+      name,
+      unit,
       measure: (row3[i] || '').trim(),
       phenName,
+      // pressure is stored in the FDS phenomenon's unit (phenomena given by the caller)
+      conv:    phenName && phenomena ? pressureConversion(unit, phenomena[phenName]) : null,
     });
   }
 
@@ -205,12 +210,12 @@ module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}
         if (!col.phenName) continue;
         const raw = (fields[col.index] !== undefined ? fields[col.index] : '').trim();
         if (raw === '' || raw === 'NAN' || raw === 'INF' || raw === '-INF') continue;
-        const num = parseFloat(raw);
+        const num = numberOrNull(raw);
         rowMeasurements.push({
           phenomenon_name: col.phenName,
           measured_at:     measuredAt,
-          value_numeric:   isNaN(num) ? null : num,
-          value_text:      isNaN(num) ? raw : null,
+          value_numeric:   num == null ? null : col.conv ? col.conv.convert(num) : num,
+          value_text:      num == null ? raw : null,
           is_interference: false,
         });
       }
@@ -218,7 +223,10 @@ module.exports = async function parseCampbellToa5(filePath, { extraMappings = {}
     }
   }
 
-  return { streamName, stream: stream(), _metadata: { ...headerFromRow0(row0), unmappedColumns: [...unmappedColumns.entries()].map(([name, meta]) => ({ name, ...meta })) } };
+  const _metadata = { ...headerFromRow0(row0), unmappedColumns: [...unmappedColumns.entries()].map(([name, meta]) => ({ name, ...meta })) };
+  // filled in as the rows are read: the pressure columns whose values were converted
+  Object.defineProperty(_metadata, 'unitConversions', { enumerable: true, get: () => conversionNotes(cols) });
+  return { streamName, stream: stream(), _metadata };
 };
 
 module.exports.streaming = true;

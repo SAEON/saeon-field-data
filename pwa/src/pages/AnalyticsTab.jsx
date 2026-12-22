@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import ProfileButton from '../auth/ProfileSheet.jsx';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
-import { getAnalytics, getAnalyticsAudit, getDashboardStations } from '../services/api.js';
+import { getAnalytics, getAnalyticsAudit, getDashboardStations, getOversightIssues } from '../services/api.js';
+import OversightSection from './OversightSection.jsx';
+import AnalyticsOverview from './AnalyticsOverview.jsx';
 import CalibrationHistoryPanel from '../components/CalibrationHistoryPanel.jsx';
 import { stationStatus, STATUS_ORDER, isLate, DEFAULT_FREQUENCY } from '../streams.js';
 
@@ -14,6 +16,7 @@ const PERIODS = [
 
 const SECTIONS = [
   { id: 'summary',       label: 'Overview'    },
+  { id: 'oversight',     label: 'Oversight'   },
   { id: 'stations',      label: 'Stations'    },
   { id: 'users',         label: 'Users'       },
   { id: 'visits',        label: 'Fieldwork'   },
@@ -95,25 +98,6 @@ function Bars({ rows, valueKey, labelKey = 'day', secondKey }) {
           <div style={{ height: `${(r[valueKey] / max) * 100}%`, background: '#1F3A5F', minHeight: 2 }} />
         </div>
       ))}
-    </div>
-  );
-}
-
-function Overview({ d, stations }) {
-  const late = stations ? stations.filter(s => isLate(stationStatus(s))).length : null;
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-2">
-        <Stat label="Stations overdue" value={late} sub={stations ? `of ${stations.length} active stations` : 'loading'} />
-        <Stat label="Active users" value={d.users.active_in_period} sub={`${d.users.active} accounts active · ${d.users.total} total`} />
-        <Stat label="Never signed in" value={d.users.never_signed_in} sub="active accounts" />
-        <Stat label="Visits" value={d.visits.total} sub={`${d.visits.started_offline} started offline · ${d.visits.drafts} drafts`} />
-        <Stat label="Files" value={d.files.total} sub={`${d.files.errors} failed to parse · ${d.files.pending} pending`} />
-        <Stat label="Sign-ins" value={d.sign_ins.total} sub={`${d.sign_ins.distinct_users} people`} />
-        <Stat label="Unmapped columns" value={d.column_mappings.pending} sub="waiting for a decision" />
-        <Stat label="Rejected changes" value={d.device_events.failed_ops} sub="reported by devices" />
-        <Stat label="Signal drops" value={d.device_events.link_drops} sub="reported by devices" />
-      </div>
     </div>
   );
 }
@@ -263,9 +247,11 @@ function Changes({ rows }) {
   );
 }
 
-export default function AnalyticsTab({ initialSection = 'summary' }) {
-  const [section, setSection] = useState(initialSection);
-  const [days, setDays]       = useState(30);
+export default function AnalyticsTab({ initialSection = 'summary', place = null, onPlace, onOpenVisit, onOpenTab }) {
+  const [section, setSection] = useState(place?.section ?? initialSection);
+  const [openIssue, setOpenIssue] = useState(place?.openIssue ?? null);   // the issue page open in Oversight
+  const [days, setDays]       = useState(place?.days ?? (initialSection === 'oversight' ? 365 : 30));
+  useEffect(() => { onPlace?.({ section, openIssue, days }); }, [section, openIssue, days, onPlace]);
   // Data is kept with the section and period it was loaded for, so a section never draws another section's data
   const [loaded, setLoaded]   = useState({ key: null, data: null });
   const [error, setError]     = useState(null);
@@ -283,6 +269,9 @@ export default function AnalyticsTab({ initialSection = 'summary' }) {
       // The stations section uses the station list only; the overview adds its overdue count
       if (section === 'stations' || section === 'summary') getDashboardStations().then(setStations).catch(() => setStations([]));
       const d = section === 'audit' ? await getAnalyticsAudit(100)
+        : section === 'oversight' ? await getOversightIssues(days)
+        : section === 'summary' ? await Promise.all([getAnalytics('summary', days), getAnalytics('visits', days), getAnalytics('files', days), getOversightIssues(days)])
+            .then(([summary, visits, files, issues]) => ({ summary, visits, files, issues }))
         : section === 'stations' ? {}
         : await getAnalytics(section, days);
       setLoaded({ key: `${section}:${days}`, data: d });
@@ -311,7 +300,7 @@ export default function AnalyticsTab({ initialSection = 'summary' }) {
       <div className="bg-white px-4 pt-3 pb-2 flex flex-col gap-2 shrink-0" style={{ borderBottom: '1px solid #E5E7EB' }}>
         <div className="flex gap-1.5 overflow-x-auto">
           {SECTIONS.map(s => (
-            <button key={s.id} onClick={() => setSection(s.id)} data-active={section === s.id ? 'true' : undefined}
+            <button key={s.id} onClick={() => { if (s.id === 'oversight' && section !== 'oversight') setDays(365); setOpenIssue(null); setSection(s.id); }} data-active={section === s.id ? 'true' : undefined}
               className="px-3 h-8 rounded-full text-[12px] font-medium whitespace-nowrap border border-[#D1D5DB] text-text-dark data-[active=true]:bg-navy data-[active=true]:text-white data-[active=true]:border-navy">
               {s.label}
             </button>
@@ -333,8 +322,10 @@ export default function AnalyticsTab({ initialSection = 'summary' }) {
         {!loading && error && <div className="p-4 bg-warning-light rounded-xl text-[13px] text-warning">{error}</div>}
         {!loading && !error && data && (
           <>
-            {section === 'summary'       && <Overview d={data} stations={stations} />}
+            {section === 'summary'       && <AnalyticsOverview d={data} stations={stations}
+              onGo={setSection} onOpenIssue={i => { setOpenIssue(i); setSection('oversight'); }} />}
             {section === 'stations'      && <Stations stations={stations} />}
+            {section === 'oversight'     && <OversightSection issues={data} days={days} onOpenVisit={onOpenVisit} openIssue={openIssue} onOpenIssue={setOpenIssue} onOpenTab={onOpenTab} />}
             {section === 'users'         && <Users rows={data} />}
             {section === 'visits'        && <Fieldwork d={data} />}
             {section === 'files'         && <Files d={data} />}

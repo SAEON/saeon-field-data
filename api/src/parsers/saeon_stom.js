@@ -1,6 +1,7 @@
 'use strict';
 const readline = require('readline');
 const fs       = require('fs');
+const { pressureConversion, conversionNotes, numberOrNull } = require('../services/units');
 
 const PHEN_NAME_MAP = {
   'humid_rel':        'humid_rel_avg',
@@ -63,7 +64,7 @@ function readHeaderLine(filePath) {
   });
 }
 
-module.exports = async function parseSaeonStom(filePath, { extraMappings = {}, standardNames = {} } = {}) {
+module.exports = async function parseSaeonStom(filePath, { extraMappings = {}, standardNames = {}, phenomena = null } = {}) {
   const headerLine = await readHeaderLine(filePath);
   if (!headerLine) throw new Error('STOM file: no header row found');
 
@@ -81,7 +82,8 @@ module.exports = async function parseSaeonStom(filePath, { extraMappings = {}, s
     // A mapping someone chose in Pheno wins; then a column already named with an FDS standard name; then the built-in list
     const phenName = extraMappings[key] || standardNames[key] || PHEN_NAME_MAP[key] || null;
     if (phenName) {
-      cols.push({ index: i, phenName });
+      // no unit until the units row (if the file has one); pressure is stored in the FDS phenomenon's unit
+      cols.push({ index: i, name, phenName, conv: phenomena ? pressureConversion('', phenomena[phenName]) : null });
     } else {
       unmappedColumns.push({ name });
     }
@@ -109,6 +111,7 @@ module.exports = async function parseSaeonStom(filePath, { extraMappings = {}, s
       if (phase === 'units_check') {
         const fields = splitCsvLine(line);
         if (fields[tsIdx] === '' || fields[tsIdx].toLowerCase() === 'unit') {
+          if (phenomena) for (const col of cols) col.conv = pressureConversion(fields[col.index] || '', phenomena[col.phenName]);
           phase = 'data';
           continue;
         }
@@ -129,12 +132,12 @@ module.exports = async function parseSaeonStom(filePath, { extraMappings = {}, s
         const raw = (fields[col.index] !== undefined ? fields[col.index] : '')
           .replace(/"/g, '').trim();
         if (raw === '' || raw === 'NA' || raw === 'NaN') continue;
-        const num = parseFloat(raw);
+        const num = numberOrNull(raw);
         rowMeasurements.push({
           phenomenon_name: col.phenName,
           measured_at:     measuredAt,
-          value_numeric:   isNaN(num) ? null : num,
-          value_text:      isNaN(num) ? raw : null,
+          value_numeric:   num == null ? null : col.conv ? col.conv.convert(num) : num,
+          value_text:      num == null ? raw : null,
           is_interference: false,
         });
       }
@@ -142,7 +145,10 @@ module.exports = async function parseSaeonStom(filePath, { extraMappings = {}, s
     }
   }
 
-  return { streamName: 'raw_stom', stream: stream(), _metadata: { unmappedColumns } };
+  const _metadata = { unmappedColumns };
+  // filled in as the rows are read: the pressure columns whose values were converted
+  Object.defineProperty(_metadata, 'unitConversions', { enumerable: true, get: () => conversionNotes(cols) });
+  return { streamName: 'raw_stom', stream: stream(), _metadata };
 };
 
 module.exports.streaming = true;

@@ -5,7 +5,7 @@ import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import ProfileButton from '../auth/ProfileSheet.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
 import HeaderTitle from '../components/HeaderTitle.jsx';
-import { getStationsRegistry, createStation, updateStation, deactivateStation, getStationCoverage, getUsers, getInstrumentHistory, createInstrumentRecord, getVisits, getMetInstrumentTypes, getStationSensors, getStationSensorHistory, assignSensor, decommissionSensor, getBarologgerStations, getDepartments, getStationLoggerPrograms } from '../services/api.js';
+import { getStationsRegistry, createStation, updateStation, deactivateStation, getStationCoverage, getUsers, getInstrumentHistory, createInstrumentRecord, getVisits, getMetInstrumentTypes, getStationSensors, getStationSensorHistory, assignSensor, decommissionSensor, correctSensor, removeSensor, getStationLogger, correctStationLogger, getBarologgerStations, getDepartments, getStationLoggerPrograms } from '../services/api.js';
 
 const DATA_FAMILY_OPTIONS = [
   { value: 'groundwater', label: 'Groundwater' },
@@ -495,6 +495,10 @@ function StationSheet({ station, onClose, onSaved }) {
         )}
 
         {!isNew && station?.data_family === 'met' && (
+          <MetLoggerSection station={station} />
+        )}
+
+        {!isNew && station?.data_family === 'met' && (
           <LoggerProgramSection station={station} />
         )}
 
@@ -670,7 +674,7 @@ const CATEGORY_LABEL = {
   wind:                 'Wind',
   radiation:            'Radiation',
   rain_gauge:           'Rain gauge',
-  soil:                 'Soil / ground level',   // T107/T108/T109 are also used at ground level (grass minimum)
+  soil:                 'Soil / Ground Level',   // T107/T108/T109 are also used at ground level (grass minimum)
   leaf_wetness:         'Leaf wetness',
   snow:                 'Snow',
   weather_station:      'Weather station',
@@ -678,6 +682,126 @@ const CATEGORY_LABEL = {
 };
 
 // Logger programs read from the first line of this station's Campbell files (read-only)
+// The met station's datalogger: the registered serial and the loggers recorded at visits.
+// The number can be corrected only while no file from that logger has been read; a new logger is a swap at a visit.
+function MetLoggerSection({ station }) {
+  const [logger, setLogger] = useState(null);
+  const [swaps, setSwaps] = useState([]);
+  const [edit, setEdit] = useState(null);   // { serial, asset, saving, error }
+  const [swap, setSwap] = useState(null);   // { visitId, serial, asset, saving, error } — a logger change at an earlier visit
+  const [visits, setVisits] = useState([]);
+
+  const [reload, setReload] = useState(0);
+  const load = () => setReload(n => n + 1);
+  useEffect(() => {
+    if (!station?.id) return;
+    getStationLogger(station.id).then(setLogger).catch(() => setLogger({ serial_no: null, can_correct: false }));
+    getInstrumentHistory(station.id).then(h => setSwaps((h || []).filter(r => r.instrument_type === 'datalogger'))).catch(() => setSwaps([]));
+  }, [station?.id, reload]);
+
+  useEffect(() => {
+    if (!swap || !station?.id) return;
+    getVisits({ station_id: station.id }).then(v => setVisits(v || [])).catch(() => {});
+  }, [swap !== null, station?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function saveSwap() {
+    setSwap(x => ({ ...x, saving: true, error: null }));
+    try {
+      await createInstrumentRecord(station.id, { instrument_type: 'datalogger', serial_no: swap.serial.trim() || null, asset_no: swap.asset.trim() || null,
+        mm_per_tip: null, visit_id: parseInt(swap.visitId, 10), notes: 'Logger change recorded for this visit' });
+      setSwap(null); load();
+    } catch (err) {
+      setSwap(x => ({ ...x, saving: false, error: err.message }));
+    }
+  }
+
+  async function save() {
+    setEdit(e => ({ ...e, saving: true, error: null }));
+    try {
+      await correctStationLogger(station.id, { serial_no: edit.serial.trim() || null, asset_no: edit.asset.trim() || null });
+      setEdit(null); load();
+    } catch (err) {
+      setEdit(e => ({ ...e, saving: false, error: err.message }));
+    }
+  }
+
+  const day = iso => iso ? new Date(iso).toLocaleDateString('en-ZA', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+  const ok = edit && (edit.serial.trim() || edit.asset.trim()) && !edit.saving;
+  return (
+    <div style={{ marginTop: 16 }}>
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-[12px] font-medium text-text-dark">Datalogger</div>
+        {!edit && !swap && (
+          <div className="flex gap-3">
+            {logger?.can_correct && (
+              <button onClick={() => setEdit({ serial: logger.serial_no || '', asset: logger.asset_no || '', saving: false, error: null })}
+                className="text-[11px] font-medium text-text-light bg-transparent border-none p-0" style={{ fontSize: 11 }}>
+                Edit
+              </button>
+            )}
+            <button onClick={() => setSwap({ visitId: '', serial: '', asset: '', saving: false, error: null })}
+              className="text-[11px] font-medium text-navy bg-transparent border-none p-0" style={{ fontSize: 11 }}>
+              + Logger changed
+            </button>
+          </div>
+        )}
+      </div>
+      {logger === null ? <div className="text-[11px] text-text-light">Loading…</div> : (
+        <div className="px-2.5 py-2 rounded-lg bg-surface">
+          <div className="text-[12px] text-text-dark">{logger.serial_no ? `S/N ${logger.serial_no}` : logger.asset_no ? `Asset ${logger.asset_no}` : 'No logger registered'}</div>
+          <div className="text-[10px] text-text-light mt-0.5">A new logger is recorded against the visit it was changed at.</div>
+        </div>
+      )}
+      {edit && (
+        <div className="mt-2 flex flex-col gap-2 rounded-lg p-2.5" style={{ background: 'var(--color-surface)' }}>
+          <input type="text" value={edit.serial} onChange={e => setEdit(x => ({ ...x, serial: e.target.value, error: null }))}
+            placeholder="Logger serial number" className="field-input w-full" style={{ height: 36, fontSize: 12 }} />
+          <input type="text" value={edit.asset} onChange={e => setEdit(x => ({ ...x, asset: e.target.value, error: null }))}
+            placeholder="Asset number (if no serial)" className="field-input w-full" style={{ height: 36, fontSize: 12 }} />
+          <div className="text-[10px] text-text-light">To fix a wrongly entered number. No file from this logger has been read yet.</div>
+          {edit.error && <div className="text-[11px] text-error">{edit.error}</div>}
+          <div className="flex gap-2">
+            <button onClick={() => setEdit(null)} disabled={edit.saving}
+              className="flex-1 h-8 rounded-lg text-[12px] font-medium bg-white text-text-dark" style={{ border: '1px solid var(--color-border)' }}>Cancel</button>
+            <button onClick={save} disabled={!ok} className="flex-1 h-8 rounded-lg text-[12px] font-bold border-none bg-navy text-white"
+              style={{ opacity: ok ? 1 : 0.5 }}>{edit.saving ? 'Saving…' : 'Save'}</button>
+          </div>
+        </div>
+      )}
+      {swap && (
+        <div className="mt-2 flex flex-col gap-2 rounded-lg p-2.5" style={{ background: 'var(--color-surface)' }}>
+          <select value={swap.visitId} onChange={e => setSwap(x => ({ ...x, visitId: e.target.value, error: null }))}
+            className="field-input w-full" style={{ height: 36, fontSize: 12 }}>
+            <option value="">Visit when the logger was changed</option>
+            {visits.map(v => <option key={v.id} value={v.id}>{day(v.visited_at)}</option>)}
+          </select>
+          <input type="text" value={swap.serial} onChange={e => setSwap(x => ({ ...x, serial: e.target.value, error: null }))}
+            placeholder="New logger serial number" className="field-input w-full" style={{ height: 36, fontSize: 12 }} />
+          <input type="text" value={swap.asset} onChange={e => setSwap(x => ({ ...x, asset: e.target.value, error: null }))}
+            placeholder="Asset number (if no serial)" className="field-input w-full" style={{ height: 36, fontSize: 12 }} />
+          {swap.error && <div className="text-[11px] text-error">{swap.error}</div>}
+          <div className="flex gap-2">
+            <button onClick={() => setSwap(null)} disabled={swap.saving}
+              className="flex-1 h-8 rounded-lg text-[12px] font-medium bg-white text-text-dark" style={{ border: '1px solid var(--color-border)' }}>Cancel</button>
+            <button onClick={saveSwap} disabled={swap.saving || !swap.visitId || !(swap.serial.trim() || swap.asset.trim())}
+              className="flex-1 h-8 rounded-lg text-[12px] font-bold border-none bg-navy text-white"
+              style={{ opacity: swap.saving || !swap.visitId || !(swap.serial.trim() || swap.asset.trim()) ? 0.5 : 1 }}>{swap.saving ? 'Saving…' : 'Save'}</button>
+          </div>
+        </div>
+      )}
+      {swaps.length > 0 && (
+        <div className="flex flex-col gap-1 mt-2">
+          {swaps.map(r => (
+            <div key={r.id} className="text-[11px] text-text-light">
+              {day(r.effective_from)} · S/N {r.serial_no || r.asset_no}{r.recorded_by_name && ` · ${r.recorded_by_name}`}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LoggerProgramSection({ station }) {
   const [rows, setRows] = useState(null);
 
@@ -731,6 +855,8 @@ function MetSensorsSection({ station }) {
   const [historyOpen,   setHistoryOpen]   = useState(false);
   const [history,       setHistory]       = useState(null);
   const [retiring,      setRetiring]      = useState(null);   // { id, date, saving, error } — the sensor being retired
+  const [correcting,    setCorrecting]    = useState(null);   // { id, serial, asset, saving, error } — fixing a wrongly entered number
+  const [removing,      setRemoving]      = useState(null);   // { id, saving, error } — a sensor added by mistake
 
   useEffect(() => {
     if (!station?.id) return;
@@ -787,6 +913,30 @@ function MetSensorsSection({ station }) {
       setRetiring(null);
     } catch (err) {
       setRetiring(r => ({ ...r, saving: false, error: err.message }));
+    }
+  }
+
+  async function handleRemove() {
+    setRemoving(r => ({ ...r, saving: true, error: null }));
+    try {
+      await removeSensor(station.id, removing.id);
+      setSensors(await getStationSensors(station.id));
+      setHistory(null);
+      setRemoving(null);
+    } catch (err) {
+      setRemoving(r => ({ ...r, saving: false, error: err.message }));
+    }
+  }
+
+  async function handleCorrect() {
+    setCorrecting(c => ({ ...c, saving: true, error: null }));
+    try {
+      await correctSensor(station.id, correcting.id, { serial_no: correcting.serial.trim() || null, asset_no: correcting.asset.trim() || null });
+      setSensors(await getStationSensors(station.id));
+      setHistory(null);
+      setCorrecting(null);
+    } catch (err) {
+      setCorrecting(c => ({ ...c, saving: false, error: err.message }));
     }
   }
 
@@ -900,13 +1050,66 @@ function MetSensorsSection({ station }) {
               </div>
             )}
           </div>
-          {retiring?.id !== s.id && (
-            <button onClick={() => setRetiring({ id: s.id, date: new Date().toLocaleDateString('en-CA'), saving: false, error: null })}
-              className="text-[11px] font-medium text-text-light bg-transparent border-none p-0 shrink-0" style={{ fontSize: 11 }}>
-              Retire
-            </button>
+          {retiring?.id !== s.id && correcting?.id !== s.id && removing?.id !== s.id && (
+            <div className="flex gap-3 shrink-0">
+              {!s.has_records && (
+                <button onClick={() => { setRetiring(null); setRemoving(null); setCorrecting({ id: s.id, serial: s.serial_no || '', asset: s.asset_no || '', saving: false, error: null }); }}
+                  className="text-[11px] font-medium text-text-light bg-transparent border-none p-0" style={{ fontSize: 11 }}>
+                  Edit
+                </button>
+              )}
+              {!s.has_records && (
+                <button onClick={() => { setRetiring(null); setCorrecting(null); setRemoving({ id: s.id, saving: false, error: null }); }}
+                  className="text-[11px] font-medium text-text-light bg-transparent border-none p-0" style={{ fontSize: 11 }}>
+                  Remove
+                </button>
+              )}
+              {s.has_records && (
+                <button onClick={() => { setCorrecting(null); setRemoving(null); setRetiring({ id: s.id, date: new Date().toLocaleDateString('en-CA'), saving: false, error: null }); }}
+                  className="text-[11px] font-medium text-text-light bg-transparent border-none p-0" style={{ fontSize: 11 }}>
+                  Retire
+                </button>
+              )}
+            </div>
           )}
         </div>
+        {removing?.id === s.id && (
+          <div className="mt-2 flex flex-col gap-2 rounded-lg p-2.5" style={{ background: 'var(--color-surface)' }}>
+            <div className="text-[11px] text-text-dark">For a sensor added by mistake. It is removed completely, with no deployment history.</div>
+            {removing.error && <div className="text-[11px] text-error">{removing.error}</div>}
+            <div className="flex gap-2">
+              <button onClick={() => setRemoving(null)} disabled={removing.saving}
+                className="flex-1 h-8 rounded-lg text-[12px] font-medium bg-white text-text-dark" style={{ border: '1px solid var(--color-border)' }}>
+                Cancel
+              </button>
+              <button onClick={handleRemove} disabled={removing.saving}
+                className="flex-1 h-8 rounded-lg text-[12px] font-bold border-none bg-navy text-white" style={{ opacity: removing.saving ? 0.5 : 1 }}>
+                {removing.saving ? 'Removing…' : 'Remove sensor'}
+              </button>
+            </div>
+          </div>
+        )}
+        {correcting?.id === s.id && (
+          <div className="mt-2 flex flex-col gap-2 rounded-lg p-2.5" style={{ background: 'var(--color-surface)' }}>
+            <input type="text" value={correcting.serial} onChange={e => setCorrecting(c => ({ ...c, serial: e.target.value, error: null }))}
+              placeholder="Serial number" className="field-input w-full" style={{ height: 36, fontSize: 12 }} />
+            <input type="text" value={correcting.asset} onChange={e => setCorrecting(c => ({ ...c, asset: e.target.value, error: null }))}
+              placeholder="Asset number (if no serial)" className="field-input w-full" style={{ height: 36, fontSize: 12 }} />
+            <div className="text-[10px] text-text-light">To fix a wrongly entered number. A new sensor is recorded at a station visit.</div>
+            {correcting.error && <div className="text-[11px] text-error">{correcting.error}</div>}
+            <div className="flex gap-2">
+              <button onClick={() => setCorrecting(null)} disabled={correcting.saving}
+                className="flex-1 h-8 rounded-lg text-[12px] font-medium bg-white text-text-dark" style={{ border: '1px solid var(--color-border)' }}>
+                Cancel
+              </button>
+              <button onClick={handleCorrect} disabled={correcting.saving || !(correcting.serial.trim() || correcting.asset.trim())}
+                className="flex-1 h-8 rounded-lg text-[12px] font-bold border-none bg-navy text-white"
+                style={{ opacity: correcting.saving || !(correcting.serial.trim() || correcting.asset.trim()) ? 0.5 : 1 }}>
+                {correcting.saving ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        )}
         {retiring?.id === s.id && (
           <div className="mt-2 flex flex-col gap-2 rounded-lg p-2.5" style={{ background: 'var(--color-surface)' }}>
             <label className="text-[11px] font-medium text-text-dark">

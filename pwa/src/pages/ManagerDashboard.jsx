@@ -1690,6 +1690,14 @@ export default function ManagerDashboard() {
   const hasDraft = useHasDraft(auth?.id);
   const [pendingColCount,  setPendingColCount]  = useState(null);
   const errorCount = useErrorCount(activeTab);
+  // A visit opened from Analytics → Oversight; forgotten once History is left
+  const [openVisitId, setOpenVisitId] = useState(null);
+  const [analyticsPlace, setAnalyticsPlace] = useState(null);   // where Analytics was, so coming back reopens it
+  const [shownTab, setShownTab] = useState(activeTab);
+  if (shownTab !== activeTab) {
+    setShownTab(activeTab);
+    if (activeTab !== 'history' && openVisitId) setOpenVisitId(null);
+  }
 
   useEffect(() => {
     getPendingColumnMappings()
@@ -1707,7 +1715,7 @@ export default function ManagerDashboard() {
             <ProfileButton />
           </header>
           <div className="flex-1 flex flex-col overflow-hidden w-full max-w-[var(--max-width)] mx-auto">
-            <HistoryTab defaultScope="all" onGoToColumns={() => setActiveTab('columns')} initialStatus={landing?.status ?? 'all'} initialVisitId={landing?.visitId ?? null} />
+            <HistoryTab defaultScope="all" onGoToColumns={() => setActiveTab('columns')} initialStatus={landing?.status ?? 'all'} initialVisitId={openVisitId ?? landing?.visitId ?? null} />
           </div>
         </div>
       )}
@@ -1716,7 +1724,7 @@ export default function ManagerDashboard() {
       {activeTab === 'errors'   && <ErrorsTab />}
       {activeTab === 'columns'  && <PhenoStandardPanel onCountChange={setPendingColCount} onGoToField={() => setActiveTab('field')} />}
       {activeTab === 'data'     && <DataTab />}
-      {activeTab === 'analytics' && isAdmin && <AnalyticsTab initialSection={landing?.section ?? 'summary'} />}
+      {activeTab === 'analytics' && isAdmin && <AnalyticsTab initialSection={landing?.section ?? 'summary'} place={analyticsPlace} onPlace={setAnalyticsPlace} onOpenVisit={id => { setOpenVisitId(id); setActiveTab('history'); }} onOpenTab={setActiveTab} />}
       {activeTab === 'field'    && <FieldApp embedded={true} onLanding={() => setActiveTab(home)} onGoToColumns={() => setActiveTab('columns')} onUnmappedDetected={() => getPendingColumnMappings().then(r => setPendingColCount(r.length)).catch(() => {})} />}
 
       <nav className="bottom-tab-bar shrink-0">

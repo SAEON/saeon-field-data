@@ -67,7 +67,7 @@ const COLUMNS = {
   ],
   pressure: [
     { key: 'pressure_atm_avg', label: 'pressure_atm_avg (hPa)', dp: 2 },
-    { key: 'pressure_vpd_avg', label: 'pressure_vpd_avg (kPa)', dp: 3 },
+    { key: 'pressure_vpd_avg', label: 'pressure_vpd_avg (hPa)', dp: 3 },
   ],
   rainfall: [
     { key: 'rain_tot', label: 'rain_tot (mm)', dp: 2 },

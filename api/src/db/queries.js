@@ -1851,7 +1851,7 @@ async function getGroundwaterLevels(stationId, from, to) {
 async function getInstrumentHistory(stationId) {
   const result = await pool.query(
     `SELECT ih.id, ih.instrument_type, ih.serial_no, ih.asset_no, ih.mm_per_tip,
-            ih.effective_from, ih.notes, ih.created_at,
+            ih.effective_from, ih.notes, ih.created_at, ih.visit_id,
             u.full_name AS recorded_by_name,
             fv.visited_at
      FROM   instrument_history ih
@@ -1980,7 +1980,9 @@ async function getActiveSensorsForStation(stationId) {
            mit.manufacturer, mit.model, mit.parameters,
            mit.requires_sensitivity, mit.requires_transfer_std,
            mit.transfer_std_parameters, mit.maintenance_checks, mit.serial_expected,
-           u.full_name AS deployed_by_name
+           u.full_name AS deployed_by_name,
+           (EXISTS (SELECT 1 FROM calibration_checks cc WHERE cc.station_sensor_id = ss.id)
+            OR EXISTS (SELECT 1 FROM manual_readings mr WHERE mr.reading_type LIKE 'smaint:' || ss.id || ':%')) AS has_records
     FROM   station_sensors ss
     JOIN   met_instrument_types mit ON mit.id = ss.instrument_type_id
     LEFT   JOIN users u ON u.id = ss.deployed_by
@@ -2571,7 +2573,65 @@ async function updateColumnMappingNodes(id, nodes) {
   return result.rows[0];
 }
 
+// ── Correcting a wrongly entered serial or asset number ───────────────────────
+// Allowed only while nothing is recorded against the instrument; after that a change is a swap at a visit.
+async function sensorHasRecords(sensorId) {
+  const r = await pool.query(
+    `SELECT EXISTS (SELECT 1 FROM calibration_checks WHERE station_sensor_id = $1)
+         OR EXISTS (SELECT 1 FROM manual_readings WHERE reading_type LIKE 'smaint:' || $1::text || ':%') AS used`, [sensorId]);
+  return r.rows[0].used;
+}
+
+async function updateSensorIdentity(sensorId, { serialNo, assetNo }) {
+  const r = await pool.query(
+    `UPDATE station_sensors SET serial_no = $2, asset_no = $3 WHERE id = $1 AND effective_to IS NULL RETURNING *`,
+    [sensorId, serialNo ?? null, assetNo ?? null]);
+  return r.rows[0] || null;
+}
+
+// Remove a sensor added by mistake: only while nothing is recorded against it (checked in the same statement)
+async function removeUnusedSensor(sensorId, stationId) {
+  const r = await pool.query(
+    `DELETE FROM station_sensors ss
+     WHERE ss.id = $1 AND ss.station_id = $2
+       AND NOT EXISTS (SELECT 1 FROM calibration_checks WHERE station_sensor_id = ss.id)
+       AND NOT EXISTS (SELECT 1 FROM manual_readings WHERE reading_type LIKE 'smaint:' || ss.id || ':%')
+     RETURNING *`, [sensorId, stationId]);
+  return r.rows[0] || null;
+}
+
+// Files read at the station that came from this logger (then its serial is fixed)
+async function countFilesFromLogger(stationId, serial) {
+  if (!serial) return 0;
+  const r = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM uploaded_files uf JOIN field_visits fv ON fv.id = uf.visit_id
+     WHERE fv.station_id = $1 AND uf.logger_serial = $2 AND uf.parse_status = 'parsed'`, [stationId, String(serial)]);
+  return r.rows[0].n;
+}
+
+// The station's registered logger: the latest datalogger record, else the number entered with the station
+async function getStationLogger(stationId) {
+  const [st, rec] = await Promise.all([
+    pool.query(`SELECT serial_no, asset_no FROM stations WHERE id = $1`, [stationId]),
+    pool.query(`SELECT id, serial_no, asset_no, effective_from, visit_id FROM instrument_history
+                WHERE station_id = $1 AND instrument_type = 'datalogger' ORDER BY effective_from DESC, id DESC LIMIT 1`, [stationId]),
+  ]);
+  if (!st.rows[0]) return null;
+  return { serial_no: st.rows[0].serial_no, asset_no: st.rows[0].asset_no, latest_record: rec.rows[0] || null };
+}
+
+async function correctStationLogger(stationId, { serialNo, assetNo, recordId }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`UPDATE stations SET serial_no = $2, asset_no = $3 WHERE id = $1`, [stationId, serialNo ?? null, assetNo ?? null]);
+    if (recordId) await client.query(`UPDATE instrument_history SET serial_no = $2, asset_no = $3 WHERE id = $1`, [recordId, serialNo ?? null, assetNo ?? null]);
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}
+
 module.exports = {
+  sensorHasRecords, updateSensorIdentity, removeUnusedSensor, countFilesFromLogger, getStationLogger, correctStationLogger,
   countSubmittedVisits,
   getMyVisitSummary,
   // Stations

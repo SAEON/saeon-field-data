@@ -1,8 +1,9 @@
 // Solinst XLE groundwater logger — XML format
 // Supports: LT_Gold, LT_Jr, LT_EDGE, LT_EDGE_JR, LTC_Jr, LTC_EDGE, L5_LT, L5_LTC
-// Handles level loggers (Ch1 unit: m) and barologgers (Ch1 unit: kPa or psi)
+// Handles level loggers (Ch1 unit: m) and barologgers (Ch1 in a pressure unit: kPa, psi, mbar, hPa, Pa; stored in kPa)
 
 const xml2js = require('xml2js');
+const { hpaPer } = require('../services/units');
 
 const PHEN_MAP = {
   'level':        'water_level_smp',
@@ -87,18 +88,18 @@ module.exports = async function parseSolinst(buffer) {
     const offset     = parseHeaderNum(offsetNode?.$?.Val ?? null) || 0;
 
     let phenName = resolvePhenName(ident);
-    // Barologgers label Ch1 as "LEVEL" — unit is the only reliable distinguisher
-    if (chIndex === 1 && (unit === 'kPa' || unit === 'psi')) {
-      phenName = 'baro_pressure_smp';
-    }
+    // Barologgers label Ch1 as "LEVEL" — a pressure unit is the only reliable distinguisher
+    const isPressure = chIndex === 1 && hpaPer(unit) != null;
+    if (isPressure) phenName = 'baro_pressure_smp';
 
-    channels.push({ index: chIndex, phenName, unit, offset });
+    // barologger pressure is stored in kPa whatever unit the logger exports (kPa, psi, mbar, hPa, Pa ...)
+    channels.push({ index: chIndex, phenName, unit, offset, toKpa: isPressure ? hpaPer(unit) / 10 : null });
     chIndex++;
   }
 
   if (!channels.length) throw new Error('Solinst XLE: no channel headers found');
 
-  const isBarologgerFile = channels[0]?.unit === 'psi' || channels[0]?.unit === 'kPa';
+  const isBarologgerFile = channels[0]?.toKpa != null;
 
   const logEntries = body.Data?.[0]?.Log ?? [];
 
@@ -127,7 +128,9 @@ module.exports = async function parseSolinst(buffer) {
       if (rawVal === null || rawVal === '') continue;
 
       let num = parseFloat(rawVal) + ch.offset;
-      if (ch.unit === 'psi') num = num * 6.89476; // older Sibhayi barologgers export in psi
+      // e.g. older Sibhayi barologgers export in psi (kept as before); mbar/hPa/Pa are rounded to 6 decimals,
+      // so 1010.98 mbar is stored as 101.098 and not 101.09800000000001
+      if (ch.toKpa != null && ch.toKpa !== 1) num = ch.toKpa < 1 ? Math.round(num * ch.toKpa * 1e6) / 1e6 : num * ch.toKpa;
       measurements.push({
         phenomenon_name: ch.phenName,
         measured_at:     measuredAt,
