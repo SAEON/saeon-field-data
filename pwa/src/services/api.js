@@ -495,6 +495,33 @@ export async function downloadStoredFile(fileId, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+// Logger program files kept for a station: { versions (newest first), running, can_remove }
+export function getStationPrograms(stationId) {
+  return request(`/api/stations/${stationId}/programs`);
+}
+
+export function uploadStationProgram(stationId, file) {
+  const form = new FormData();
+  form.append('file', file);
+  return request(`/api/stations/${stationId}/programs`, { method: 'POST', body: form, timeoutMs: 120000 });
+}
+
+export async function downloadStationProgram(stationId, programId, name) {
+  const res = await fetch(`${BASE}/api/stations/${stationId}/programs/${programId}/download`, { credentials: 'include' });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error || `Download failed (${res.status})`);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: name || `program_${programId}` });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export function removeStationProgram(stationId, programId) {
+  return request(`/api/stations/${stationId}/programs/${programId}/remove`, { method: 'POST' });
+}
+
 export function getStationLogger(stationId) {
   return request(`/api/stations/${stationId}/logger`);
 }

@@ -6,6 +6,7 @@ import ProfileButton from '../auth/ProfileSheet.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
 import HeaderTitle from '../components/HeaderTitle.jsx';
 import { getStationsRegistry, createStation, updateStation, deactivateStation, getStationCoverage, getUsers, getInstrumentHistory, createInstrumentRecord, getVisits, getMetInstrumentTypes, getStationSensors, getStationSensorHistory, assignSensor, decommissionSensor, correctSensor, removeSensor, getStationLogger, correctStationLogger, getBarologgerStations, getDepartments, getStationLoggerPrograms } from '../services/api.js';
+import StationProgram from '../components/StationProgram.jsx';
 
 const DATA_FAMILY_OPTIONS = [
   { value: 'groundwater', label: 'Groundwater' },
@@ -502,6 +503,10 @@ function StationSheet({ station, onClose, onSaved }) {
           <LoggerProgramSection station={station} />
         )}
 
+        {!isNew && (station?.data_family === 'met' || station?.data_family === 'groundwater') && (
+          <StationProgram station={station} />
+        )}
+
         {error && <div className="text-[11px] text-error mt-2">{error}</div>}
 
         <div className="flex gap-2 mt-4">
@@ -511,7 +516,7 @@ function StationSheet({ station, onClose, onSaved }) {
           </button>
           <button onClick={handleSave} disabled={saving}
             className="flex-1 h-10 rounded-xl bg-navy text-white text-[12px] font-medium border-none" style={{ fontSize: 12 }}>
-            {saving ? 'Saving…' : isNew ? 'Add station' : 'Save changes'}
+            {saving ? 'Saving…' : isNew ? 'Add station' : 'Save'}
           </button>
         </div>
       </div>

@@ -45,6 +45,7 @@ app.use('/api/stations', require('./routes/rainfall'));     // GET/POST /api/sta
 app.use('/api/stations', require('./routes/groundwater')); // GET/POST /api/stations/:id/groundwater[/process]
 app.use('/api/stations', require('./routes/calculation')); // POST /api/stations/:id/calculate (rainfall + groundwater)
 app.use('/api/stations', require('./routes/instruments')); // GET/POST /api/stations/:id/instruments
+app.use('/api/stations', require('./routes/programs'));    // GET/POST /api/stations/:id/programs (logger program files)
 app.use('/api/users',     require('./routes/users'));     // GET/POST/PATCH /api/users
 app.use('/api/dashboard', require('./routes/dashboard')); // GET /api/dashboard/*
 app.use('/api/analytics', require('./routes/analytics')); // data_manager analytics; POST /events from any signed-in user

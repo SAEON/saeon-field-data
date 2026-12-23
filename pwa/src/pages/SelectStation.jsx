@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { useOnReconnect } from '../hooks/useOnReconnect.js';
 import ProfileButton from '../auth/ProfileSheet.jsx';
 import { useStream } from '../stream/StreamContext.jsx';
+import StationProgram from '../components/StationProgram.jsx';
 import { stationStatus, isLate } from '../streams.js';
 
 // Overdue and due soon follow each station's own visit interval (shared rule in streams.js)
@@ -305,6 +306,9 @@ export default function SelectStation({ onStartVisit, hasDraft, draftStation, on
             Start Visit
             <span className="text-lg">→</span>
           </button>
+          {(selectedStation?.data_family === 'met' || selectedStation?.data_family === 'groundwater') && (
+            <StationProgram key={selectedStation.id} station={selectedStation} />
+          )}
         </div>
       )}
 
